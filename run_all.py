@@ -3,6 +3,7 @@
 #   python run_all.py                 # vsetky scrapery z SCRAPERS
 #   python run_all.py alza            # len vybrane (podla kluca v SCRAPERS)
 #   python run_all.py --push          # po dobehnuti commit + push docs/data
+#   python run_all.py --max-pages 2   # rychly test (2 strany na obchod/sekciu)
 #
 # XLSX vystupy sa ukladaju do priecinka out/ (nie su v gite), JSON pre web do docs/data/.
 import argparse, os, subprocess, sys, time
@@ -26,6 +27,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("only", nargs="*", help="len tieto scrapery (napr. alza modivo)")
     ap.add_argument("--push", action="store_true", help="commit + push docs/data po dobehnuti")
+    ap.add_argument("--max-pages", type=int, help="max stran na obchod/sekciu (test)")
     args = ap.parse_args()
 
     names = args.only or list(SCRAPERS)
@@ -41,7 +43,10 @@ def main():
         script, extra = SCRAPERS[n]
         t = time.time()
         print(f"\n===== {n} =====", flush=True)
-        rc = run([sys.executable, os.path.join(ROOT, script), *extra], cwd=out_dir)
+        cmd = [sys.executable, os.path.join(ROOT, script), *extra]
+        if args.max_pages:
+            cmd += ["--max-pages", str(args.max_pages)]
+        rc = run(cmd, cwd=out_dir)
         results[n] = (rc, time.time() - t)
 
     print("\n===== suhrn =====")

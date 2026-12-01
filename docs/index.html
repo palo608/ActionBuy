@@ -61,6 +61,17 @@
             <input id="minSave" type="number" min="0" placeholder="0" inputmode="decimal">
         </section>
 
+        <section>
+            <h3>Zmeny</h3>
+            <select id="changes">
+                <option value="">Všetky produkty</option>
+                <option value="new1">Nové za 24 hodín</option>
+                <option value="new7">Nové za 7 dní</option>
+                <option value="cheaper1">Zlacnené za 24 hodín</option>
+                <option value="cheaper7">Zlacnené za 7 dní</option>
+            </select>
+        </section>
+
         <section class="checks">
             <label><input id="onlyCode" type="checkbox"> Len so zľavovým kódom</label>
             <label><input id="belowLowest" type="checkbox"> Lacnejšie ako najnižšia cena za 30 dní</label>
@@ -82,6 +93,8 @@
                         <option value="price_asc">Cena ↑</option>
                         <option value="price_desc">Cena ↓</option>
                         <option value="lowest">Zľava oproti najnižšej cene ↓</option>
+                        <option value="newest">Najnovšie pridané</option>
+                        <option value="drop">Najväčšie zlacnenie (€)</option>
                         <option value="title">Názov A–Z</option>
                     </select>
                 </label>

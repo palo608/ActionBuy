@@ -12,7 +12,7 @@ const el = {
     brand: $("#brandIn"), brandList: $("#brandList"),
     minPct: $("#minPct"), minPctLabel: $("#minPctLabel"),
     priceMin: $("#priceMin"), priceMax: $("#priceMax"), minSave: $("#minSave"),
-    onlyCode: $("#onlyCode"), belowLowest: $("#belowLowest"),
+    onlyCode: $("#onlyCode"), belowLowest: $("#belowLowest"), changes: $("#changes"),
     sort: $("#sort"), results: $("#results"), pager: $("#pager"),
     count: $("#count"), stats: $("#stats"), updated: $("#updated"),
 };
@@ -64,7 +64,13 @@ async function load(){
                     savings: num(g(r, "savings")), code: g(r, "code"),
                     lowest: num(g(r, "lowest")), lowestPct: +g(r, "lowest_pct") || 0,
                     badges: g(r, "badges"), img: g(r, "img"), desc: g(r, "desc"),
+                    firstSeen: Date.parse(g(r, "first_seen")) || 0,
+                    prevPrice: num(g(r, "prev_price")),
+                    changed: Date.parse(g(r, "changed")) || 0,
                 };
+                // zlacnenie = posledna zmena ceny smerom nadol
+                it.drop = (it.prevPrice != null && it.price != null && it.prevPrice > it.price)
+                    ? Math.round((it.prevPrice - it.price) * 100) / 100 : 0;
                 it._s = fold([it.title, it.brand, it.category, it.section, it.code, it.desc].join(" "));
                 return it;
             });
@@ -139,6 +145,8 @@ function apply(keepPage){
     const minPct = +el.minPct.value;
     const pMin = num(el.priceMin.value), pMax = num(el.priceMax.value), minSave = num(el.minSave.value);
     const onlyCode = el.onlyCode.checked, belowLowest = el.belowLowest.checked;
+    const ch = el.changes.value;
+    const since = Date.now() - (ch.endsWith("1") ? 1 : 7) * 864e5;
 
     el.minPctLabel.textContent = minPct + " %";
 
@@ -150,6 +158,8 @@ function apply(keepPage){
         if (pMax != null && (i.price == null || i.price > pMax)) return false;
         if (minSave != null && (i.savings == null || i.savings < minSave)) return false;
         if (onlyCode && !i.code) return false;
+        if (ch.startsWith("new") && !(i.firstSeen >= since)) return false;
+        if (ch.startsWith("cheaper") && !(i.drop > 0 && i.changed >= since)) return false;
         if (belowLowest && !(i.lowest != null && i.price != null && i.price < i.lowest)) return false;
         if (cat && fold(i.category) !== cat) return false;
         if (brand && fold(i.brand) !== brand) return false;
@@ -172,6 +182,8 @@ function sortItems(arr, how){
         price_asc:  (a, b) => (a.price ?? 1e12) - (b.price ?? 1e12),
         price_desc: (a, b) => P(b) - P(a),
         lowest:     (a, b) => b.lowestPct - a.lowestPct || b.pct - a.pct,
+        newest:     (a, b) => b.firstSeen - a.firstSeen || b.pct - a.pct,
+        drop:       (a, b) => b.drop - a.drop || b.pct - a.pct,
         title:      (a, b) => String(a.title).localeCompare(String(b.title), "sk"),
     }[how] || ((a, b) => b.pct - a.pct);
     arr.sort(cmp);
@@ -200,6 +212,16 @@ function codeHtml(i){
     return i.code ? `<span class="code" data-code="${esc(i.code)}" title="Kliknutím skopíruješ">${esc(i.code)}</span>` : "";
 }
 
+const WEEK = 7 * 864e5;
+function isNew(i){ return i.firstSeen && Date.now() - i.firstSeen < WEEK; }
+function changeHtml(i){
+    const parts = [];
+    if (isNew(i)) parts.push(`<span class="tag new">Nové ${esc(new Date(i.firstSeen).toLocaleDateString("sk-SK"))}</span>`);
+    if (i.drop > 0 && Date.now() - i.changed < WEEK)
+        parts.push(`<span class="tag drop">Zlacnené z ${eur(i.prevPrice)}</span>`);
+    return parts.length ? `<div class="tags">${parts.join("")}</div>` : "";
+}
+
 function renderCard(i){
     const url = safeUrl(i.url), img = safeUrl(i.img);
     const ph = img
@@ -221,6 +243,7 @@ function renderCard(i){
                 ${i.orig ? `<span class="orig">${eur(i.orig)}</span>` : ""}
             </div>
             ${i.savings ? `<div class="save">Ušetríš ${eur(i.savings)}</div>` : ""}
+            ${changeHtml(i)}
             ${lowest}
         </div>
     </article>`;
@@ -236,7 +259,7 @@ function renderTable(rows){
         return `<tr>
             <td class="hide-m">${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</td>
             <td><a href="${esc(url)}" target="_blank" rel="noopener">${esc(i.title)}</a>
-                ${i.brand ? `<div class="muted">${esc(i.brand)}</div>` : ""}</td>
+                ${i.brand ? `<div class="muted">${esc(i.brand)}</div>` : ""}${changeHtml(i)}</td>
             <td class="hide-m">${esc(i.shopName)}<div class="muted">${esc(i.section)}</div></td>
             <td class="hide-m">${esc(i.category)}</td>
             <td class="num pct-c">${i.pct ? "−" + i.pct + " %" : ""}</td>
@@ -277,6 +300,7 @@ function writeHash(){
     set("pmin", el.priceMin.value); set("pmax", el.priceMax.value); set("save", el.minSave.value);
     if (el.onlyCode.checked) set("code", "1");
     if (el.belowLowest.checked) set("low", "1");
+    set("ch", el.changes.value);
     if (el.sort.value !== "pct_price") set("sort", el.sort.value);
     if (view !== "cards") set("view", view);
     if (page > 1) set("p", page);
@@ -297,6 +321,7 @@ function readHash(){
     el.minSave.value = p.get("save") || "";
     el.onlyCode.checked = p.get("code") === "1";
     el.belowLowest.checked = p.get("low") === "1";
+    el.changes.value = p.get("ch") || "";
     el.sort.value = p.get("sort") || "pct_price";
     setView(p.get("view") || "cards", true);
     page = +p.get("p") || 1;
@@ -313,7 +338,7 @@ const applyDebounced = debounce(() => apply(), 200);
 el.q.addEventListener("input", applyDebounced);
 [el.category, el.brand, el.priceMin, el.priceMax, el.minSave].forEach(x => x.addEventListener("input", applyDebounced));
 el.minPct.addEventListener("input", () => { el.minPctLabel.textContent = el.minPct.value + " %"; applyDebounced(); });
-[el.onlyCode, el.belowLowest, el.sort].forEach(x => x.addEventListener("change", () => apply()));
+[el.onlyCode, el.belowLowest, el.changes, el.sort].forEach(x => x.addEventListener("change", () => apply()));
 el.shops.addEventListener("change", () => { refreshFacets(); apply(); });
 el.sections.addEventListener("change", () => { refreshFacets(); apply(); });
 
