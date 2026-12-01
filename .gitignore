@@ -1,0 +1,7 @@
+out/
+__pycache__/
+*.xlsx
+*.csv
+modivo_debug_*.html
+*.tmp
+.venv/
