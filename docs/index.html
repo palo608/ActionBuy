@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Výpredaje</title>
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+    <div class="brand">
+        <h1>Výpredaje</h1>
+        <span id="stats" class="muted">Načítavam…</span>
+    </div>
+    <div class="search">
+        <input id="q" type="search" placeholder="Hľadať produkt, značku, parameter…" autocomplete="off">
+    </div>
+    <button id="toggleFilters" class="btn ghost only-mobile" type="button">Filtre</button>
+</header>
+
+<div class="layout">
+    <aside id="filters" class="filters">
+        <section>
+            <h3>Obchody</h3>
+            <div id="shops" class="checks"></div>
+        </section>
+
+        <section>
+            <h3>Sekcia</h3>
+            <div id="sections" class="checks"></div>
+        </section>
+
+        <section>
+            <h3>Kategória</h3>
+            <input id="category" list="categoryList" placeholder="Všetky kategórie" autocomplete="off">
+            <datalist id="categoryList"></datalist>
+        </section>
+
+        <section>
+            <h3>Značka</h3>
+            <input id="brandIn" list="brandList" placeholder="Všetky značky" autocomplete="off">
+            <datalist id="brandList"></datalist>
+        </section>
+
+        <section>
+            <h3>Zľava aspoň <b id="minPctLabel">0 %</b></h3>
+            <input id="minPct" type="range" min="0" max="95" step="5" value="0">
+        </section>
+
+        <section>
+            <h3>Cena (€)</h3>
+            <div class="row2">
+                <input id="priceMin" type="number" min="0" placeholder="od" inputmode="decimal">
+                <input id="priceMax" type="number" min="0" placeholder="do" inputmode="decimal">
+            </div>
+        </section>
+
+        <section>
+            <h3>Úspora aspoň (€)</h3>
+            <input id="minSave" type="number" min="0" placeholder="0" inputmode="decimal">
+        </section>
+
+        <section class="checks">
+            <label><input id="onlyCode" type="checkbox"> Len so zľavovým kódom</label>
+            <label><input id="belowLowest" type="checkbox"> Lacnejšie ako najnižšia cena za 30 dní</label>
+        </section>
+
+        <button id="reset" class="btn ghost" type="button">Zrušiť filtre</button>
+        <div id="updated" class="updated muted"></div>
+    </aside>
+
+    <main>
+        <div class="toolbar">
+            <span id="count" class="count"></span>
+            <div class="toolbar-right">
+                <label>Zoradiť
+                    <select id="sort">
+                        <option value="pct_price">% zľavy ↓, potom cena ↓</option>
+                        <option value="pct_save">% zľavy ↓, potom úspora ↓</option>
+                        <option value="save">Úspora € ↓</option>
+                        <option value="price_asc">Cena ↑</option>
+                        <option value="price_desc">Cena ↓</option>
+                        <option value="lowest">Zľava oproti najnižšej cene ↓</option>
+                        <option value="title">Názov A–Z</option>
+                    </select>
+                </label>
+                <div class="seg" role="group" aria-label="Zobrazenie">
+                    <button type="button" data-view="cards" class="on">Karty</button>
+                    <button type="button" data-view="table">Tabuľka</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="results"></div>
+        <nav id="pager" class="pager"></nav>
+    </main>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

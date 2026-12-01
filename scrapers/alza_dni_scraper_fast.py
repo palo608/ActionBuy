@@ -1,0 +1,362 @@
+# alza_dni_scraper_fast.py
+# Rychla verzia: stranky sa tahaju paralelne cez fetch() vnutri prehliadaca
+# a parsuju sa priamo v DOM-e, takze sa nerenderuje ani neprenasa cely HTML.
+import argparse, math, re, time, urllib.parse
+from datetime import datetime
+from playwright.sync_api import sync_playwright
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from site_export import export_shop
+
+HYPERLINK_LIMIT = 65000   # Excel: max 65 530 hyperlinkov na harok
+
+BASE = "https://www.alza.sk/alza-dni/"
+START_URL = BASE + "e39.htm"
+PAGE_URL = BASE + "e39-p{}.htm"
+MAX_PAGES = 1100          # poistka proti nekonecnemu prechadzaniu
+CONCURRENCY = 10          # kolko strán sa tahá naraz
+BATCH_PAGES = 100         # kolko strán na jedno kolo (kvoli priebeznemu vypisu)
+BLOCK_RESOURCES = {"image", "media", "font", "stylesheet"}
+
+# Stiahne stranku a rovno z nej vytiahne len potrebne polia.
+# Vracia pole {page, status, rows|error} pre kazdu URL.
+JS_SCRAPE = r"""
+async ({urls, conc}) => {
+    function textOf(el){ return el ? (el.textContent || '').trim() : ''; }
+
+    function prevAnchor(doc, node){
+        const w = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT);
+        let last = null;
+        while (w.nextNode()) {
+            const n = w.currentNode;
+            if (n === node || n.contains(node)) break;
+            if (n.tagName === 'A' && n.hasAttribute('href')) last = n;
+        }
+        return last;
+    }
+
+    function nextPriceText(doc, node){
+        const w = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+        let seen = false;
+        const re = /\d+[,.]\d+\s*€/;
+        while (w.nextNode()) {
+            const t = w.currentNode;
+            if (!seen) { if (node.contains(t)) seen = true; continue; }
+            if (re.test(t.nodeValue)) return t.nodeValue.trim();
+        }
+        return '';
+    }
+
+    function parse(html){
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const out = [];
+        for (const span of doc.querySelectorAll('span.coupon-block__label--code')) {
+            const code = textOf(span).toUpperCase();
+
+            // kontajner produktu - rovnaka postupnost ako v povodnom skripte
+            const box = span.closest('[class*="browsingitem"]')
+                     || span.closest('[data-id]')
+                     || span.closest('div.box')
+                     || span.parentElement;
+
+            let a = null;
+            if (box) {
+                a = box.querySelector('a.name.browsinglink.js-box-link')
+                 || box.querySelector('a.name')
+                 || box.querySelector('a.browsinglink.js-box-link')
+                 || box.querySelector('a[href]');
+            }
+            if (!a) a = prevAnchor(doc, span);
+
+            const href = a && a.hasAttribute('href') ? a.getAttribute('href') : null;
+            const title = a ? ((a.getAttribute('title') || '').trim() || textOf(a)) : '';
+
+            let price = '';
+            if (box) {
+                const p = box.querySelector('.coupon-block__price')
+                       || box.querySelector('.price-box__primary-price__value')
+                       || box.querySelector('.price-box__primary-price');
+                if (p) price = textOf(p);
+            }
+            if (!price) price = nextPriceText(doc, span);
+
+            let desc = '';
+            const scope = box || doc;
+            let d = scope.querySelector('div.Description') || scope.querySelector('div[class*="Description"]');
+            if (!d && box) {
+                const top = box.querySelector('div.top');
+                if (top) d = top.querySelector('div.Description');
+            }
+            if (d) desc = (d.textContent || '').replace(/\s+/g, ' ').trim();
+
+            out.push({code, href, title, price, desc});
+        }
+        return out;
+    }
+
+    const results = [];
+    let i = 0;
+    async function worker(){
+        while (i < urls.length) {
+            const idx = i++;
+            const {page, url} = urls[idx];
+            try {
+                const r = await fetch(url, {credentials: 'include'});
+                if (r.status !== 200) { results.push({page, status: r.status, rows: []}); continue; }
+                const html = await r.text();
+                results.push({page, status: 200, rows: parse(html)});
+            } catch (e) {
+                results.push({page, status: 0, error: String(e).slice(0, 120), rows: []});
+            }
+        }
+    }
+    await Promise.all(Array.from({length: conc}, worker));
+    return results;
+}
+"""
+
+
+def total_pages(page):
+    """Pocet stran odvodeny z poctu poloziek na uvodnej stranke (24 na stranu)."""
+    raw = page.evaluate("""() => {
+        const el = document.querySelector('.numberitem, #lblNumberItem, .numberItem');
+        return el ? el.textContent : null;
+    }""")
+    if raw:
+        digits = re.sub(r"\D", "", raw)
+        if digits:
+            return min(math.ceil(int(digits) / 24), MAX_PAGES)
+    return None
+
+
+def to_row(page_no, item):
+    page_url = START_URL if page_no == 1 else PAGE_URL.format(page_no)
+    href = item.get("href")
+    if href:
+        full_url = urllib.parse.urljoin(page_url, href)
+        if not full_url.startswith("http"):
+            full_url = urllib.parse.urljoin("https://www.alza.sk", href)
+    else:
+        full_url = page_url
+
+    code = item.get("code", "")
+    m = re.search(r"ALZADNI(\d{1,2})", code)
+    desc = item.get("desc", "")
+    category = ""
+    if desc:
+        parts = re.split(r"\s*[-–—]\s*", desc, maxsplit=1)
+        category = parts[0].strip() if parts else ""
+
+    return {
+        "product_title": item.get("title", ""),
+        "product_url": full_url,
+        "page_url": page_url,
+        "code": code,
+        "discount_pct": int(m.group(1)) if m else 0,
+        "price": item.get("price", ""),
+        "description": desc,
+        "category": category,
+    }
+
+
+def scrape_batch(page, page_numbers, conc):
+    urls = [{"page": n, "url": START_URL if n == 1 else PAGE_URL.format(n)} for n in page_numbers]
+    return page.evaluate(JS_SCRAPE, {"urls": urls, "conc": conc})
+
+
+def write_xlsx(fname, columns, rows):
+    """columns: [(hlavicka, funkcia(row)->hodnota, typ, sirka)]
+    typ: 'text' | 'int' | 'money' | 'pct' | 'link' (hodnota = (text, url))
+    Excel zvladne max 65 530 hyperlinkov na harok - nad limitom prestanu fungovat
+    VSETKY. Link stlpce preto dostanu nativny hyperlink v poradi, ako su v columns,
+    kym sa zmestia do rozpoctu; ostatne idu cez =HYPERLINK() (ten sa do limitu neratá)."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Produkty"
+
+    head_font = Font(bold=True, color="FFFFFF")
+    head_fill = PatternFill("solid", fgColor="305496")
+    link_font = Font(color="0563C1", underline="single")
+
+    budget = HYPERLINK_LIMIT
+    native_cols = set()
+    for c, (_, _, kind, _) in enumerate(columns, 1):
+        if kind == "link" and len(rows) <= budget:
+            native_cols.add(c)
+            budget -= len(rows)
+
+    for c, (h, _, _, w) in enumerate(columns, 1):
+        cell = ws.cell(row=1, column=c, value=h)
+        cell.font, cell.fill = head_font, head_fill
+        cell.alignment = Alignment(vertical="center")
+        ws.column_dimensions[get_column_letter(c)].width = w
+
+    for r_i, r in enumerate(rows, 2):
+        for c, (_, get, kind, _) in enumerate(columns, 1):
+            val = get(r)
+            cell = ws.cell(row=r_i, column=c)
+            if kind == "link":
+                text, url = val
+                text = text or url
+                if url and c in native_cols:
+                    cell.value = text
+                    cell.hyperlink = url          # klikatelne hned
+                    cell.font = link_font
+                elif url and len(url) <= 255:
+                    # retazec vo vzorci max 255 znakov, uvodzovky sa zdvojuju
+                    t = text[:250].replace('"', '""')
+                    u = url.replace('"', '""')
+                    cell.value = f'=HYPERLINK("{u}","{t}")'
+                    cell.font = link_font
+                else:
+                    cell.value = text
+            else:
+                cell.value = val
+                if kind == "money" and val is not None:
+                    cell.number_format = '#,##0.00 "€"'
+                elif kind == "pct":
+                    cell.number_format = '0" %"'
+
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{max(1, len(rows) + 1)}"
+    wb.save(fname)
+
+
+def money(s):
+    """'1 267,99 €' -> 1267.99 ; nic -> None"""
+    m = re.search(r"\d[\d\s\u00a0.]*(?:,\d+)?", s or "")
+    if not m:
+        return None
+    try:
+        return float(re.sub(r"[\s\u00a0.]", "", m.group(0)).replace(",", "."))
+    except ValueError:
+        return None
+
+
+def alza_before(r):
+    """'price' z Alzy je uz cena PO kode -> povodna = cena / (1 - zlava%)."""
+    p, pct = money(r.get("price")), r.get("discount_pct", 0)
+    if p is None or not 0 < pct < 100:
+        return p
+    return round(p / (1 - pct / 100), 2)
+
+
+def alza_savings(r):
+    p, b = money(r.get("price")), alza_before(r)
+    return round(b - p, 2) if p is not None and b is not None else None
+
+
+def save(rows):
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    fname = f"alza_dni_playwright_{timestamp}.xlsx"
+    columns = [
+        ("Product Name", lambda r: (r.get("product_title", ""), r.get("product_url", "")), "link", 60),
+        ("Code",         lambda r: r.get("code", ""),                                      "text", 12),
+        ("Discount %",   lambda r: r.get("discount_pct", 0),                               "pct",  11),
+        ("Price (after code)", lambda r: money(r.get("price")),                            "money", 15),
+        ("Price before code",  lambda r: alza_before(r),                                   "money", 15),
+        ("Savings €",          lambda r: alza_savings(r),                                  "money", 12),
+        ("Category",     lambda r: r.get("category", ""),                                  "text", 25),
+        ("Description",  lambda r: r.get("description", ""),                               "text", 60),
+        ("Product Link", lambda r: (r.get("product_url", ""), r.get("product_url", "")),   "link", 50),
+        ("Page URL",     lambda r: (r.get("page_url", ""), r.get("page_url", "")),         "link", 40),
+    ]
+    write_xlsx(fname, columns, rows)
+    print("Saved", len(rows), "rows to", fname)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--conc", type=int, default=CONCURRENCY, help="pocet subeznych requestov")
+    ap.add_argument("--max-pages", type=int, default=MAX_PAGES)
+    ap.add_argument("--headful", action="store_true")
+    args = ap.parse_args()
+
+    t0 = time.time()
+    all_found, failed = [], []
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=not args.headful)
+        context = browser.new_context(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
+            locale="sk-SK",
+            ignore_https_errors=True,
+        )
+        # obrazky/styly/fonty netreba - setri cas aj prenos
+        context.route("**/*", lambda route: route.abort()
+                      if route.request.resource_type in BLOCK_RESOURCES else route.continue_())
+
+        page = context.new_page()
+        page.set_default_timeout(180000)
+
+        # jedina skutocna navigacia: ziska cookies (vratane Cloudflare) pre dalsie fetch-e
+        page.goto(START_URL, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_selector(".coupon-block__label--code", timeout=20000)
+
+        last = total_pages(page) or args.max_pages
+        last = min(last, args.max_pages)
+        print(f"Pocet stran na spracovanie: {last} (concurrency {args.conc})")
+
+        next_page = 1
+        while next_page <= last:
+            batch = list(range(next_page, min(next_page + BATCH_PAGES, last + 1)))
+            results = scrape_batch(page, batch, args.conc)
+
+            got = 0
+            for res in results:
+                if res["status"] == 200:
+                    for item in res["rows"]:
+                        all_found.append(to_row(res["page"], item))
+                    got += len(res["rows"])
+                else:
+                    failed.append(res["page"])
+
+            done = batch[-1]
+            elapsed = time.time() - t0
+            print(f"strany {batch[0]}-{done}: +{got} poloziek | spolu {len(all_found)} "
+                  f"| {elapsed:.0f}s ({elapsed/done:.2f}s/strana)")
+            next_page = done + 1
+
+        # druhy pokus pre neuspesne strany (napr. rate limit) - pomalsie a s obnovenim session
+        if failed:
+            print(f"Opakujem {len(failed)} neuspesnych stran...")
+            page.goto(START_URL, wait_until="domcontentloaded", timeout=45000)
+            retry, failed = failed, []
+            for res in scrape_batch(page, retry, max(2, args.conc // 3)):
+                if res["status"] == 200:
+                    for item in res["rows"]:
+                        all_found.append(to_row(res["page"], item))
+                else:
+                    failed.append(res["page"])
+
+        browser.close()
+
+    seen, rows = set(), []
+    for r in all_found:
+        key = (r["product_url"], r["code"])
+        if key not in seen:
+            seen.add(key)
+            rows.append(r)
+
+    # najprv najvyssia zlava %, v ramci rovnakej % od najdrahsieho
+    rows.sort(key=lambda x: (-x["discount_pct"], -(money(x["price"]) or 0)))
+    save(rows)
+    export_shop("alza", "Alza.sk – Alza dni", "https://www.alza.sk/alza-dni/e39.htm", [{
+        "section": "alza-dni", "category": r["category"],
+        "title": r["product_title"], "url": r["product_url"],
+        "price": money(r["price"]), "orig": alza_before(r), "pct": r["discount_pct"],
+        "savings": alza_savings(r), "code": r["code"], "desc": r["description"],
+    } for r in rows])
+
+    print(f"Hotovo za {time.time() - t0:.0f}s")
+    if failed:
+        print("Nepodarilo sa nacitat strany:", sorted(failed))
+    if rows:
+        print("Top discount found:", rows[0]["code"], rows[0]["discount_pct"], "%", "price:", rows[0]["price"])
+    else:
+        print("No ALZADNI codes found.")
+
+
+if __name__ == "__main__":
+    main()

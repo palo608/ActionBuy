@@ -1,0 +1,18 @@
+[
+ {
+  "id": "alza",
+  "name": "Alza.sk – Alza dni",
+  "url": "https://www.alza.sk/alza-dni/e39.htm",
+  "updated": "2026-12-01T12:36:41+01:00",
+  "count": 24484,
+  "file": "alza.json"
+ },
+ {
+  "id": "modivo",
+  "name": "Modivo.sk",
+  "url": "https://modivo.sk",
+  "updated": "2026-12-01T12:34:51+01:00",
+  "count": 48,
+  "file": "modivo.json"
+ }
+]
