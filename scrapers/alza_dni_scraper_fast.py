@@ -90,7 +90,17 @@ async ({urls, conc}) => {
             }
             if (d) desc = (d.textContent || '').replace(/\s+/g, ' ').trim();
 
-            out.push({code, href, title, price, desc});
+            // obrazok, cena bez kodu, dostupnost, stitok (overene na HTML Alza dni)
+            let img = '', orig = '', avail = '', label = '';
+            if (box) {
+                const im = box.querySelector('img.js-box-image') || box.querySelector('a.pc img');
+                if (im) img = im.getAttribute('src') || '';
+                orig = textOf(box.querySelector('.js-price-box__primary-price__value'));
+                avail = textOf(box.querySelector('.avlVal'));
+                label = textOf(box.querySelector('.box-recommendation__label'));
+            }
+
+            out.push({code, href, title, price, desc, img, orig, avail, label});
         }
         return out;
     }
@@ -157,6 +167,10 @@ def to_row(page_no, item):
         "price": item.get("price", ""),
         "description": desc,
         "category": category,
+        "img": item.get("img", ""),
+        "orig_price": item.get("orig", ""),
+        "avail": item.get("avail", ""),
+        "label": item.get("label", ""),
     }
 
 
@@ -235,7 +249,10 @@ def money(s):
 
 
 def alza_before(r):
-    """'price' z Alzy je uz cena PO kode -> povodna = cena / (1 - zlava%)."""
+    """Cena bez kodu: priamo z karty (price box), inak dopocet z ceny po kode."""
+    o = money(r.get("orig_price"))
+    if o is not None:
+        return o
     p, pct = money(r.get("price")), r.get("discount_pct", 0)
     if p is None or not 0 < pct < 100:
         return p
@@ -258,6 +275,7 @@ def save(rows):
         ("Price before code",  lambda r: alza_before(r),                                   "money", 15),
         ("Savings €",          lambda r: alza_savings(r),                                  "money", 12),
         ("Category",     lambda r: r.get("category", ""),                                  "text", 25),
+        ("Availability", lambda r: r.get("avail", ""),                                     "text", 18),
         ("Description",  lambda r: r.get("description", ""),                               "text", 60),
         ("Product Link", lambda r: (r.get("product_url", ""), r.get("product_url", "")),   "link", 50),
         ("Page URL",     lambda r: (r.get("page_url", ""), r.get("page_url", "")),         "link", 40),
@@ -347,6 +365,8 @@ def main():
         "title": r["product_title"], "url": r["product_url"],
         "price": money(r["price"]), "orig": alza_before(r), "pct": r["discount_pct"],
         "savings": alza_savings(r), "code": r["code"], "desc": r["description"],
+        "img": r.get("img", ""),
+        "badges": ", ".join(x for x in (r.get("label"), r.get("avail")) if x),
     } for r in rows])
 
     print(f"Hotovo za {time.time() - t0:.0f}s")
