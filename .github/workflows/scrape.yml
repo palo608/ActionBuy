@@ -47,7 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      IS_TEST: ${{ inputs.test == true }}
+      # github.event.inputs su vzdy retazce -> spolahlive porovnanie s 'true'
+      IS_TEST: ${{ github.event.inputs.test == 'true' }}
       SHOPS: ${{ inputs.shops }}
       MAX_PAGES: ${{ inputs.max_pages }}
     steps:
@@ -101,23 +102,29 @@ jobs:
           git pull --rebase origin main
           git push origin HEAD:main
 
-  deploy:
+  # nahratie webu ako artefakt - samostatny job (deploy-pages odporuca deploy v dalsom jobe)
+  pages:
     needs: scrape
     if: >-
       always() &&
       (needs.scrape.result == 'success' || needs.scrape.result == 'skipped') &&
-      inputs.test != true
+      github.event.inputs.test != 'true'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main          # najnovsi stav vratane commitu z jobu scrape
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: docs
+
+  deploy:
+    needs: pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
