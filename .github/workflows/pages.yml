@@ -1,0 +1,41 @@
+# Nasadenie webu (docs/) na GitHub Pages.
+# Data stahuju scrapery na lokalnom PC (aktualizuj.bat -> run_all.py --push),
+# po kazdom pushi do docs/ sa web automaticky nasadi.
+#
+# Jednorazovo: Settings -> Pages -> Build and deployment -> Source: GitHub Actions
+name: Web deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true   # pri viacerych pushoch za sebou staci nasadit posledny
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs
+
+  deploy:
+    needs: pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

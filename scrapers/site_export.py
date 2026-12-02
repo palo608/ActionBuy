@@ -146,21 +146,39 @@ def export_shop(shop_id, name, url, items, out_dir=DEFAULT_DIR, min_ratio=MIN_RA
             for e in events:
                 f.write(json.dumps({"t": now, **e}, ensure_ascii=False, separators=(",", ":")) + "\n")
 
-    # manifest - nahradi zaznam obchodu, ostatne obchody necha
-    mpath = os.path.join(out_dir, "shops.json")
-    try:
-        with open(mpath, encoding="utf-8") as f:
-            manifest = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        manifest = []
-    manifest = [m for m in manifest if m.get("id") != shop_id]
-    manifest.append({"id": shop_id, "name": name, "url": url, "updated": now,
-                     "count": len(rows), "file": fname})
-    manifest.sort(key=lambda m: m["name"].lower())
-    with open(mpath, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(manifest, f, ensure_ascii=False, indent=1)
-        f.write("\n")
+    rebuild_manifest(out_dir)
 
     n = {k: sum(1 for e in events if e["type"] == k) for k in ("new", "price", "removed")}
     print(f"Web: {len(rows)} produktov -> docs/data/{fname} "
           f"(nove {n['new']}, zmena ceny {n['price']}, zmizlo {n['removed']})")
+
+
+def rebuild_manifest(out_dir=DEFAULT_DIR):
+    """shops.json sa vzdy vytvori nanovo zo suborov obchodov v out_dir.
+    Vdaka tomu nevznika git konflikt, ked data pushuje viac strojov (GitHub + lokalne PC)."""
+    manifest = []
+    for fn in sorted(os.listdir(out_dir)):
+        if not fn.endswith(".json") or fn == "shops.json":
+            continue
+        try:
+            with open(os.path.join(out_dir, fn), encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"Manifest: preskakujem {fn} ({e})", file=sys.stderr)
+            continue
+        if not d.get("id"):
+            continue
+        manifest.append({"id": d["id"], "name": d.get("name", d["id"]), "url": d.get("url", ""),
+                         "updated": d.get("updated", ""), "count": len(d.get("rows", [])), "file": fn})
+    manifest.sort(key=lambda m: m["name"].lower())
+    with open(os.path.join(out_dir, "shops.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=1)
+        f.write("\n")
+    return manifest
+
+
+if __name__ == "__main__":
+    # python scrapers/site_export.py --manifest   -> len pregeneruje docs/data/shops.json
+    if "--manifest" in sys.argv:
+        for m in rebuild_manifest():
+            print(f"{m['id']:10s} {m['count']:7d}  {m['updated']}")

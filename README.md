@@ -9,7 +9,8 @@ docs/                        web (GitHub Pages) – index.html, app.js, style.cs
 docs/data/shops.json         zoznam obchodov (manifest), aktualizuje sa automaticky
 docs/data/<obchod>.json      produkty obchodu (1 riadok = 1 produkt)
 docs/data/changes/           história zmien (nové, zmena ceny, zmiznuté)
-.github/workflows/scrape.yml automatické spúšťanie + nasadenie webu
+.github/workflows/pages.yml  nasadenie webu na GitHub Pages
+aktualizuj.bat               spúšťanie z Plánovača úloh
 run_all.py                   spustí všetky scrapery, voliteľne commit + push
 out/                         XLSX výstupy (nie sú v gite)
 ```
@@ -32,22 +33,28 @@ python run_all.py --max-pages 2   # rýchly test
 
 Každý scraper uloží XLSX do `out/` a JSON do `docs/data/`. Po pushnutí sa web zaktualizuje do pár minút.
 
-## Automatické spúšťanie (GitHub Actions)
+## Automatické spúšťanie
 
-Workflow `.github/workflows/scrape.yml`:
+Scrapery bežia na lokálnom PC (z IP adries dátových centier, napr. GitHub Actions, Alza vracia
+Cloudflare challenge – HTTP 403). GitHub už len nasadzuje web.
 
-- **2× denne** (5:17 a 17:17 v zime) spustí všetky scrapery v cloude, commitne zmeny v `docs/data` a nasadí web
-- **ručne:** Actions → *Scrape a web* → *Run workflow*
-  - `test` = len skúšobný beh, nič sa neuloží, výsledok (xlsx + JSON) je v *Artifacts*
-  - `shops` = len vybrané obchody (`alza`, `modivo`, `alza modivo`)
-  - `max_pages` = obmedzenie počtu strán (napr. `2` na rýchly test)
-- **push do `docs/`** (zmena webu) = len nasadenie webu
-- XLSX z každého behu sú 7 dní v *Artifacts* daného behu
+- `aktualizuj.bat` spustí `py run_all.py --push` (všetky obchody) a výstup pridá do `out\log.txt`
+- `.github/workflows/pages.yml` po každom pushi do `docs/` nasadí web na GitHub Pages
+  (dá sa spustiť aj ručne: Actions → *Web deploy* → *Run workflow*)
 
-Jednorazové nastavenie: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+Jednorazovo: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 Na bezplatnom účte musí byť repozitár pri GitHub Pages **verejný**.
 
-Rozvrh sa mení v `cron` vo workflowe (čas je v UTC).
+Naplánovanie v Plánovači úloh (pod účtom, ktorý má `py` a je prihlásený do GitHubu):
+
+```
+schtasks /Create /TN "ActionBuy" /TR "\"C:\Users\<ucet>\ActionBuy\aktualizuj.bat\"" /SC DAILY /ST 06:40
+```
+
+Úloha beží, keď je používateľ prihlásený. Druhý beh denne: rovnaký príkaz s iným `/TN` a `/ST`.
+
+`run_all.py --push` si pred pushom stiahne zmeny z GitHubu, `shops.json` vytvorí nanovo zo súborov
+obchodov (nekonfliktuje) a pri odmietnutom pushi to skúsi ešte 2×.
 
 ## Ukladajú sa len zmeny
 

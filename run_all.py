@@ -23,6 +23,38 @@ def run(cmd, **kw):
     return subprocess.run(cmd, **kw).returncode
 
 
+def publish(ok):
+    """Commit + push docs/data tak, aby nekolidoval s botom na GitHube (a naopak).
+    shops.json sa vzdy zahodi a vytvori nanovo zo suborov obchodov -> ziadny konflikt."""
+    sys.path.insert(0, os.path.join(ROOT, "scrapers"))
+    from site_export import rebuild_manifest, DEFAULT_DIR
+
+    git = lambda *a: run(["git", *a], cwd=ROOT)
+    manifest = os.path.join("docs", "data", "shops.json")
+    msg = f"data: {', '.join(ok)} {datetime.now():%Y-%m-%d %H:%M}"
+
+    for attempt in range(1, 4):
+        git("checkout", "--", manifest)                     # lokalna verzia manifestu nie je potrebna
+        if git("pull", "--rebase", "--autostash") != 0:
+            print("git pull zlyhal - vyries rucne (git status) a spusti znova.")
+            return False
+        rebuild_manifest(DEFAULT_DIR)
+        git("add", "docs/data")
+        if git("diff", "--cached", "--quiet") == 0:
+            print("Data sa nezmenili, nic na commit.")
+            return True
+        if git("commit", "-m", msg) != 0:
+            return False
+        if git("push") == 0:
+            return True
+        # niekto (bot) medzitym pushol -> vratit commit a skusit znova
+        print(f"Push odmietnuty (pokus {attempt}/3), opakujem...")
+        git("reset", "--soft", "HEAD~1")
+        git("reset", "-q", "docs/data")
+        time.sleep(5)
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("only", nargs="*", help="len tieto scrapery (napr. alza modivo)")
@@ -57,13 +89,8 @@ def main():
         ok = [n for n, (rc, _) in results.items() if rc == 0]
         if not ok:
             sys.exit("Ziadny scraper neprebehol uspesne, nic nepushujem.")
-        run(["git", "add", "docs/data"], cwd=ROOT)
-        if run(["git", "diff", "--cached", "--quiet"], cwd=ROOT) == 0:
-            print("Data sa nezmenili, nic na commit.")
-            return
-        msg = f"data: {', '.join(ok)} {datetime.now():%Y-%m-%d %H:%M}"
-        if run(["git", "commit", "-m", msg], cwd=ROOT) == 0:
-            run(["git", "push"], cwd=ROOT)
+        if not publish(ok):
+            sys.exit("Push sa nepodaril - pozri vypis vyssie.")
 
     if any(rc for rc, _ in results.values()):
         sys.exit(1)
