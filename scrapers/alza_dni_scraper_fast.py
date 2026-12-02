@@ -284,6 +284,36 @@ def save(rows):
     print("Saved", len(rows), "rows to", fname)
 
 
+def diagnose_and_exit(page, resp):
+    """Stranka nema zlavove kody - vypise co sa nacitalo a ulozi HTML + screenshot."""
+    status = resp.status if resp else None
+    try:
+        title = page.title()
+        text = page.evaluate("() => (document.body ? document.body.innerText : '').slice(0, 600)")
+    except Exception as e:
+        title, text = "?", f"(nepodarilo sa precitat stranku: {e})"
+    print("CHYBA: na stranke Alza dni sa nenasli zlavove kody.")
+    print(f"  URL:    {page.url}")
+    print(f"  HTTP:   {status}")
+    print(f"  Titul:  {title}")
+    if resp:
+        hdr = resp.headers
+        print(f"  Server: {hdr.get('server', '')}  cf-ray: {hdr.get('cf-ray', '')}  "
+              f"cf-mitigated: {hdr.get('cf-mitigated', '')}")
+    print("  Text stranky (zaciatok):")
+    for line in text.splitlines():
+        if line.strip():
+            print("    " + line.strip()[:160])
+    try:
+        with open("alza_debug.html", "w", encoding="utf-8") as f:
+            f.write(page.content())
+        page.screenshot(path="alza_debug.png", full_page=False)
+        print("  Ulozene: alza_debug.html, alza_debug.png")
+    except Exception as e:
+        print(f"  Debug subory sa nepodarilo ulozit: {e}")
+    raise SystemExit(2)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--conc", type=int, default=CONCURRENCY, help="pocet subeznych requestov")
@@ -309,8 +339,12 @@ def main():
         page.set_default_timeout(180000)
 
         # jedina skutocna navigacia: ziska cookies (vratane Cloudflare) pre dalsie fetch-e
-        page.goto(START_URL, wait_until="domcontentloaded", timeout=45000)
-        page.wait_for_selector(".coupon-block__label--code", timeout=20000)
+        resp = page.goto(START_URL, wait_until="domcontentloaded", timeout=45000)
+        try:
+            # 60 s: ak je pred strankou JS challenge (napr. Cloudflare), stihne sa vyriesit
+            page.wait_for_selector(".coupon-block__label--code", timeout=60000)
+        except Exception:
+            diagnose_and_exit(page, resp)
 
         last = total_pages(page) or args.max_pages
         last = min(last, args.max_pages)
