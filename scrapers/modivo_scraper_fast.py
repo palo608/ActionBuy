@@ -14,7 +14,6 @@ from playwright.sync_api import sync_playwright
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
-from site_export import export_shop
 
 HYPERLINK_LIMIT = 65000   # Excel: max 65 530 hyperlinkov na harok
 
@@ -76,11 +75,7 @@ function parseListing(html){
             else if (label.startsWith('najnižšia')) { lowest = val;  lowestPct = pct; }
         }
 
-        const im = card.querySelector('img.image');
-        const img = im ? (im.getAttribute('src') || '') : '';
-        const alt = im ? (im.getAttribute('alt') || '').trim() : '';
-
-        out.push({href, brand, descr, img, alt, badges: badges.join(', '),
+        out.push({href, brand, descr, badges: badges.join(', '),
                   price, regular, regularPct, lowest, lowestPct});
     }
 
@@ -154,14 +149,6 @@ def to_row(base, page_no, item):
     descr = item.get("descr", "")
     name, _, color = descr.partition("·")
 
-    # alt obrazka = plny nazov, ale znacka je v nom 2x ("Guess Guess Vikendova taska ...")
-    brand = item.get("brand", "")
-    title = (item.get("alt") or "").strip()
-    if brand and title.startswith(f"{brand} {brand} "):
-        title = title[len(brand) + 1:]
-    if not title:
-        title = " ".join(x for x in (brand, name.strip(), color.strip()) if x)
-
     return {
         "brand": item.get("brand", ""),
         "name": name.strip(),
@@ -175,8 +162,6 @@ def to_row(base, page_no, item):
         "lowest": money(item.get("lowest")),
         "lowest_pct": pct(item.get("lowestPct")),
         "badges": item.get("badges", ""),
-        "title": title,
-        "img": item.get("img", ""),
     }
 
 
@@ -381,15 +366,6 @@ def main():
     # najprv najvyssia zlava %, v ramci rovnakej % od najdrahsieho
     rows.sort(key=lambda x: (-x["regular_pct"], -(x["price"] or 0)))
     save(rows)
-    export_shop("modivo", "Modivo.sk", "https://modivo.sk", [{
-        "section": r["section"], "category": r["name"], "brand": r["brand"],
-        "title": r["title"], "url": r["product_url"],
-        "price": r["price"], "orig": r["regular"], "pct": r["regular_pct"],
-        "savings": round(r["regular"] - r["price"], 2)
-                   if r["regular"] is not None and r["price"] is not None else None,
-        "lowest": r["lowest"], "lowest_pct": r["lowest_pct"],
-        "badges": r["badges"], "img": r["img"],
-    } for r in rows])
 
     print(f"Hotovo za {time.time() - t0:.0f}s")
     for sec, pages in failed_all.items():

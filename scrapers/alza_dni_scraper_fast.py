@@ -14,7 +14,7 @@ HYPERLINK_LIMIT = 65000   # Excel: max 65 530 hyperlinkov na harok
 BASE = "https://www.alza.sk/alza-dni/"
 START_URL = BASE + "e39.htm"
 PAGE_URL = BASE + "e39-p{}.htm"
-MAX_PAGES = 1100          # poistka proti nekonecnemu prechadzaniu
+MAX_PAGES = 3000          # poistka proti nekonecnemu prechadzaniu (24 produktov/strana)
 CONCURRENCY = 10          # kolko strán sa tahá naraz
 BATCH_PAGES = 100         # kolko strán na jedno kolo (kvoli priebeznemu vypisu)
 BLOCK_RESOURCES = {"image", "media", "font", "stylesheet"}
@@ -346,9 +346,13 @@ def main():
         except Exception:
             diagnose_and_exit(page, resp)
 
-        last = total_pages(page) or args.max_pages
-        last = min(last, args.max_pages)
+        found_pages = total_pages(page)
+        last = min(found_pages or args.max_pages, args.max_pages)
         print(f"Pocet stran na spracovanie: {last} (concurrency {args.conc})")
+        if found_pages is None:
+            print("  POZOR: pocet poloziek sa nenasiel, ide sa po poistku --max-pages")
+        elif found_pages >= MAX_PAGES:
+            print(f"  POZOR: dosiahnuta poistka MAX_PAGES={MAX_PAGES}, zvysok sa nestiahne")
 
         next_page = 1
         while next_page <= last:
