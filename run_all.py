@@ -17,7 +17,6 @@ SCRAPERS = {
     "modivo": ("scrapers/modivo_scraper_fast.py",   []),
     "planeo": ("scrapers/planeo_scraper.py",        []),
     "nay":    ("scrapers/nay_scraper.py",           []),
-    "andrea": ("scrapers/andrea_scraper.py",        []),
     "tpd":    ("scrapers/andrea_scraper.py",        ["--shop", "tpd"]),
 }
 

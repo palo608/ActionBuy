@@ -3,6 +3,7 @@
 #
 #   py scrapers/vzorky.py                      # preddefinovane stranky nizsie
 #   py scrapers/vzorky.py URL [URL ...]        # vlastne stranky
+#   py scrapers/vzorky.py --follow URL ...     # + z kazdej stranky ulozi aj najdene odkazy na vypredaj/akcie
 import json, os, re, sys, time, urllib.parse
 from playwright.sync_api import sync_playwright
 
@@ -15,6 +16,10 @@ PAGES = [
 ]
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out", "vzorky")
+SALE_HINT = re.compile(r"v[yý]predaj|zľav|zlav|akci|sale|outlet|black|friday|kup[oó]n|bomba|lacn|super.?cen|"
+                       r"top.?cen|extra|letak|leták|posledn", re.I)
+FOLLOW_MAX = 4
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36")
 
@@ -26,7 +31,11 @@ def slug(url):
 
 
 def main():
-    urls = sys.argv[1:] or PAGES
+    args = sys.argv[1:]
+    follow = "--follow" in args
+    urls = [a for a in args if a != "--follow"] or PAGES
+    queue = [(u, 0) for u in urls]
+    done = set()
     os.makedirs(OUT, exist_ok=True)
     print(f"Vystup: {OUT}")
     index = []
@@ -35,7 +44,11 @@ def main():
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(user_agent=UA, locale="sk-SK")
 
-        for url in urls:
+        while queue:
+            url, depth = queue.pop(0)
+            if url in done:
+                continue
+            done.add(url)
             name = slug(url)
             apis = []
 
@@ -78,6 +91,24 @@ def main():
                         f.write(body)
                     api_files.append({"file": fn, "method": method, "url": aurl, "status": astatus,
                                       "size": len(body)})
+                if follow and depth == 0:
+                    host = urllib.parse.urlsplit(page.url).netloc
+                    found = []
+                    for l in page.evaluate("""() => [...document.querySelectorAll('a[href]')]
+                            .map(a => ({h: a.href, t: (a.textContent || '').replace(/\\s+/g, ' ').trim()}))"""):
+                        u = urllib.parse.urlsplit(l["h"])
+                        if u.netloc != host or not u.path.strip("/"):
+                            continue
+                        if SALE_HINT.search(u.path) or SALE_HINT.search(l["t"][:60]):
+                            clean = urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, u.query, ""))
+                            if clean not in found and clean not in done:
+                                found.append(clean)
+                    print(f"   odkazy na vypredaj/akcie: {len(found)} -> ukladam prve {FOLLOW_MAX}")
+                    for f_ in found[:FOLLOW_MAX]:
+                        print(f"     + {f_}")
+                        queue.append((f_, 1))
+                    with open(os.path.join(OUT, f"{name}_links.txt"), "w", encoding="utf-8") as f:
+                        f.write("\n".join(found))
                 title = page.title()
                 print(f"   HTTP {status} | titul: {title} | HTML {len(page.content())//1024} kB | API odpovedi: {len(apis)}")
                 index.append({"url": url, "final_url": page.url, "status": status, "title": title,
