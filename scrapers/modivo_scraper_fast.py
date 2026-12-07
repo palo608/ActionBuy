@@ -26,6 +26,13 @@ DEFAULT_URLS = [
     "https://modivo.sk/c/zeny/tasky-a-kabelky/kabelky/omnibus_discount:~r-5-99",
 ]
 DEFAULT_URL = DEFAULT_URLS[0]
+
+# eobuv.sk patri do rovnakej skupiny (MODIVO S.A.) a bezi na rovnakom systeme
+SHOPS = {
+    "modivo": {"name": "Modivo.sk", "home": "https://modivo.sk", "urls": DEFAULT_URLS},
+    "eobuv":  {"name": "eobuv.sk",  "home": "https://eobuv.sk",
+               "urls": ["https://eobuv.sk/c/eobuv/omnibus_discount:~r-5-99"]},
+}
 MAX_PAGES = 3000          # poistka na sekciu (48 produktov/strana)
 CONCURRENCY = 8           # kolko stran sa taha naraz
 BATCH_PAGES = 50          # stran na jedno kolo (priebezny vypis)
@@ -80,7 +87,10 @@ function parseListing(html){
         const img = im ? (im.getAttribute('src') || '') : '';
         const alt = im ? (im.getAttribute('alt') || '').trim() : '';
 
-        out.push({href, brand, descr, img, alt, badges: badges.join(', '),
+        // "extra -30% Kód: PROMO" (eobuv/modivo promo akcie)
+        const promo = txt(card.querySelector('.badge-promo-wrapper .text-content'));
+
+        out.push({href, brand, descr, img, alt, promo, badges: badges.join(', '),
                   price, regular, regularPct, lowest, lowestPct});
     }
 
@@ -162,7 +172,17 @@ def to_row(base, page_no, item):
     if not title:
         title = " ".join(x for x in (brand, name.strip(), color.strip()) if x)
 
+    price = money(item.get("price"))
+    promo = item.get("promo") or ""
+    m = re.search(r"-\s*(\d+)\s*%.*?k[oó]d\s*:?\s*([A-Za-z0-9_-]+)", promo, re.I)
+    code, code_pct = (m.group(2), int(m.group(1))) if m else ("", 0)
+    code_price = round(price * (1 - code_pct / 100), 2) if (code and price is not None) else None
+
     return {
+        "code": code,
+        "code_pct": code_pct,
+        "code_price": code_price,
+        "promo": promo,
         "brand": item.get("brand", ""),
         "name": name.strip(),
         "color": color.strip(),
@@ -247,15 +267,17 @@ def fmt(x):
     return "" if x is None else f"{x:.2f}".replace(".", ",")
 
 
-def save(rows):
+def save(rows, prefix="modivo"):
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    fname = f"modivo_{timestamp}.xlsx"
+    fname = f"{prefix}_{timestamp}.xlsx"
     columns = [
         ("Section",              lambda r: r["section"],                      "text",  14),
         ("Brand",                lambda r: r["brand"],                        "text",  18),
         ("Product Name",         lambda r: (r["name"], r["product_url"]),     "link",  35),
         ("Color",                lambda r: r["color"],                        "text",  20),
         ("Price",                lambda r: r["price"],                        "money", 12),
+        ("Code",                 lambda r: r["code"],                         "text",  10),
+        ("Price with code",      lambda r: r["code_price"],                   "money", 13),
         ("Regular Price",        lambda r: r["regular"],                      "money", 13),
         ("Savings €",            lambda r: round(r["regular"] - r["price"], 2)
                                  if r["regular"] is not None and r["price"] is not None else None,
@@ -302,7 +324,7 @@ def scrape_section(page, base, args, t0):
     # strana 1 cez fetch - zaroven zisti pocet stran a overi, ze parser funguje
     first = scrape_batch(page, base, [1], 1)[0]
     if first["status"] != 200 or not first["rows"]:
-        dump = f"modivo_debug_{section_name(base)}_page1.html"
+        dump = f"{urllib.parse.urlsplit(base).netloc.split('.')[0]}_debug_{section_name(base)}_page1.html"
         with open(dump, "w", encoding="utf-8") as f:
             f.write(page.content())
         print(f"  strana 1 nevratila produkty (status {first['status']}). HTML ulozene do {dump}.")
@@ -311,7 +333,8 @@ def scrape_section(page, base, args, t0):
     collect([first], base, found, failed)
     last = first.get("lastPage") or 0
     if first.get("total"):
-        last = max(last, math.ceil(first["total"] / PER_PAGE))
+        per = max(len(first["rows"]), 1)          # modivo 48, eobuv 72 na stranu
+        last = max(last, math.ceil(first["total"] / per))
     if last > args.max_pages and args.max_pages == MAX_PAGES:
         print(f"  POZOR: sekcia ma {last} stran, poistka MAX_PAGES={MAX_PAGES} - zvysok sa nestiahne")
     last = max(1, min(last, args.max_pages))
@@ -338,11 +361,15 @@ def scrape_section(page, base, args, t0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", nargs="+", default=DEFAULT_URLS, help="URL listingu/listingov (bez ?p=)")
+    ap.add_argument("--shop", choices=sorted(SHOPS), default="modivo")
+    ap.add_argument("--url", nargs="+", default=None, help="URL listingu/listingov (bez ?p=); inak podla --shop")
     ap.add_argument("--conc", type=int, default=CONCURRENCY, help="pocet subeznych requestov")
     ap.add_argument("--max-pages", type=int, default=MAX_PAGES, help="max stran na sekciu")
     ap.add_argument("--headful", action="store_true")
     args = ap.parse_args()
+    shop = SHOPS[args.shop]
+    if not args.url:
+        args.url = shop["urls"]
 
     t0 = time.time()
     by_url = {}           # product_url -> riadok (deduplikacia napriec sekciami)
@@ -382,16 +409,24 @@ def main():
     rows = list(by_url.values())
     # najprv najvyssia zlava %, v ramci rovnakej % od najdrahsieho
     rows.sort(key=lambda x: (-x["regular_pct"], -(x["price"] or 0)))
-    save(rows)
-    export_shop("modivo", "Modivo.sk", "https://modivo.sk", [{
-        "section": r["section"], "category": r["name"], "brand": r["brand"],
-        "title": r["title"], "url": r["product_url"],
-        "price": r["price"], "orig": r["regular"], "pct": r["regular_pct"],
-        "savings": round(r["regular"] - r["price"], 2)
-                   if r["regular"] is not None and r["price"] is not None else None,
-        "lowest": r["lowest"], "lowest_pct": r["lowest_pct"],
-        "badges": r["badges"], "img": r["img"],
-    } for r in rows])
+    save(rows, args.shop)
+
+    def web_row(r):
+        final = r["code_price"] if r["code_price"] is not None else r["price"]
+        orig = r["regular"] if r["regular"] is not None else r["price"]
+        pct_ = round((orig - final) / orig * 100) if orig and final is not None and orig > final else 0
+        return {
+            "section": r["section"], "category": r["name"], "brand": r["brand"],
+            "title": r["title"], "url": r["product_url"],
+            "price": final, "orig": orig, "pct": pct_,
+            "savings": round(orig - final, 2) if orig is not None and final is not None else None,
+            "code": r["code"], "lowest": r["lowest"],
+            "lowest_pct": round((r["lowest"] - final) / r["lowest"] * 100)
+                          if r["lowest"] and final is not None and r["lowest"] > final else 0,
+            "badges": ", ".join(x for x in (r["promo"], r["badges"]) if x), "img": r["img"],
+        }
+    export_shop(args.shop, shop["name"], shop["home"], [web_row(r) for r in rows])
+    print(f"S kodom: {sum(1 for r in rows if r['code'])} z {len(rows)}")
 
     print(f"Hotovo za {time.time() - t0:.0f}s")
     for sec, pages in failed_all.items():
