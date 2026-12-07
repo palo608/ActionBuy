@@ -28,7 +28,7 @@ START_PAGES = [BASE + "/nay-zlavy", BASE + "/"]
 CAT_RE = re.compile(r"^/nay-zlavy-\d{2}(?:-\d{2})*(?:-\d+)?$")
 PER_PAGE = 24
 MAX_PAGES = 500           # poistka na kategoriu
-TABS = 4
+TABS = 6
 BLOCK_RESOURCES = {"image", "media", "font"}   # CSS a JS nechavame - Exponea musi dobehnut
 SHOP_NAME = "NAY.sk – NAY ZĽAVY"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -75,7 +75,31 @@ JS_PARSE = r"""
         });
     }
     const cnt = document.querySelector('.filter-parameters-box-info .count strong');
-    return {rows: out, count: cnt ? (+txt(cnt).replace(/\D/g, '') || null) : null, title: document.title};
+    let maxPage = 1;
+    for (const a of document.querySelectorAll('a[href*="page="]')) {
+        const m = (a.getAttribute('href') || '').match(/[?&]page=(\d+)/);
+        if (m) maxPage = Math.max(maxPage, +m[1]);
+    }
+    return {rows: out, count: cnt ? (+txt(cnt).replace(/\D/g, '') || null) : null,
+            maxPage, title: document.title};
+}
+"""
+
+JS_RESOLVE = r"""
+async ({urls, conc}) => {
+    const out = {};
+    let i = 0;
+    async function worker(){
+        while (i < urls.length) {
+            const u = urls[i++];
+            try {
+                const r = await fetch(u, {method: 'HEAD', credentials: 'include', redirect: 'follow'});
+                out[u] = r.ok ? r.url : null;
+            } catch (e) { out[u] = null; }
+        }
+    }
+    await Promise.all(Array.from({length: conc}, worker));
+    return out;
 }
 """
 
@@ -237,11 +261,15 @@ async def load(page, url, wait_discount=True):
     except Exception:
         return page.url, {"rows": [], "count": None, "title": await page.title(), "status": status}
     if wait_discount:
-        try:
-            await page.wait_for_selector(".exponea-category-discount", timeout=8000)
-            await page.wait_for_timeout(800)       # dobehnut zvysne karty
-        except Exception:
-            pass                                   # kategoria bez zliav s kodom
+        # pocka, kym sa pocet tlacidiel "Kupit s kodom" ustali (max ~8 s)
+        prev, stable = -1, 0
+        for _ in range(40):
+            n = await page.evaluate("document.querySelectorAll('.exponea-category-discount').length")
+            stable = stable + 1 if (n == prev and n > 0) else 0
+            if stable >= 2:
+                break
+            prev = n
+            await page.wait_for_timeout(200)
     data = await page.evaluate(JS_PARSE)
     data["status"] = status
     return page.url, data
@@ -282,11 +310,25 @@ async def run(args):
         if not cats:
             raise SystemExit("Nenasla sa ziadna kategoria /nay-zlavy-... - zmenila sa stranka?")
 
+        # podkategorie casto presmeruju na tu istu stranku (/nay-zlavy-04-86281 -> /nay-zlavy-04)
+        # -> rychly HEAD bez vykreslovania, potom len unikatne kategorie
+        rp = await context.new_page()
+        await rp.goto(BASE + "/nay-zlavy", wait_until="domcontentloaded", timeout=60000)
+        finals = await rp.evaluate(JS_RESOLVE, {"urls": [BASE + c for c in cats], "conc": 8})
+        await rp.close()
+        uniq = []
+        for c in cats:
+            f = finals.get(BASE + c) or (BASE + c)
+            f = strip_query(f)
+            if f not in uniq:
+                uniq.append(f)
+        print(f"Unikatnych kategorii po presmerovani: {len(uniq)}")
+
         pages = [await context.new_page() for _ in range(args.tabs)]
         seen_final, lock = set(), asyncio.Lock()
         queue = asyncio.Queue()
-        for c in cats:
-            queue.put_nowait(("cat", BASE + c, None))
+        for c in uniq:
+            queue.put_nowait(("cat", c, None))
 
         async def worker(pg):
             while True:
@@ -304,7 +346,9 @@ async def run(args):
                         if dup:
                             continue
                         n = data.get("count") or len(data["rows"])
-                        last = min(max(1, math.ceil(n / PER_PAGE)), args.max_pages)
+                        per = max(len(data["rows"]), 1)
+                        last = max(data.get("maxPage") or 1, math.ceil(n / per) if n else 1)
+                        last = min(last, args.max_pages)
                         print(f"  {base.replace(BASE, '')}: {n} produktov, {last} stran"
                               f"{'' if data['rows'] else ' (BEZ PRODUKTOV, HTTP ' + str(data.get('status')) + ')'}")
                         for k in range(2, last + 1):
