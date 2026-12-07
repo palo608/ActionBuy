@@ -27,7 +27,7 @@ PER_PAGE = 24             # planeo ma 24 produktov na stranu (offset po 24)
 MAX_PAGES = 3000          # poistka
 CONCURRENCY = 4           # Planeo pri vacsej zatazi vracia HTTP 429 (Blocked - Access Restricted)
 BATCH_PAGES = 25
-BATCH_PAUSE = 1.5         # s medzi davkami
+BATCH_PAUSE = 5.0         # s medzi davkami (Planeo: ~300 poziadaviek za minutu uz vracia 429)
 BACKOFF_429 = 60          # s cakania, ked Planeo vrati 429
 BLOCK_RESOURCES = {"image", "media", "font", "stylesheet"}
 
@@ -328,13 +328,28 @@ def discover_campaign(page, conc):
     if any(x.get("status") == 429 for x in probes):
         print("  POZOR: Planeo vratilo 429 uz pri hladani kampane")
 
+    good = [x for x in probes if x.get("status") == 200 and x.get("rows")
+            and x["vouchers"] / x["rows"] >= 0.5]
+
+    # prva strana byva zoradena "kupony najprv" -> premerat aj stred a koniec zoznamu
+    extra, owner = [], []
+    for k, x in enumerate(good):
+        pages = math.ceil((x.get("total") or x["rows"]) / PER_PAGE)
+        for n in sorted({max(1, pages // 2), pages} - {1}):
+            extra.append(page_url(strip_query(x["url"]), n))
+            owner.append(k)
+    if extra:
+        for k, y in zip(owner, page.evaluate(JS_PROBE, {"urls": extra, "conc": min(conc, 3)})):
+            if y.get("status") == 200 and y.get("rows"):
+                good[k]["vouchers"] += y["vouchers"]
+                good[k]["rows"] += y["rows"]
+
     def est(x):   # odhad poctu produktov s kuponom v celej kampani
         return (x.get("total") or x["rows"]) * x["vouchers"] / max(x["rows"], 1)
 
-    good = [x for x in probes if x.get("status") == 200 and x.get("rows")
-            and x["vouchers"] / x["rows"] >= 0.5]
+    good = [x for x in good if x["vouchers"] / x["rows"] >= 0.5]
     for x in sorted(good, key=est, reverse=True)[:8]:
-        print(f"    {x['vouchers']:>2}/{x['rows']} s kuponom, {x.get('total')} produktov, "
+        print(f"    {x['vouchers']:>3}/{x['rows']} s kuponom, {x.get('total')} produktov, "
               f"odhad s kuponom ~{est(x):.0f}  {x['url']}")
     if not good:
         return None, None
@@ -451,6 +466,11 @@ def main():
         if r["url"] not in seen:
             seen.add(r["url"])
             rows.append(r)
+
+    # len produkty s kuponom (zvysok kampane nie je zaujimavy)
+    total_rows = len(rows)
+    rows = [r for r in rows if r["code"]]
+    print(f"S kuponom: {len(rows)} z {total_rows}")
 
     # najvyssia zlava %, v ramci rovnakej % od najdrahsieho
     rows.sort(key=lambda x: (-x["pct"], -(x["price"] or 0)))
