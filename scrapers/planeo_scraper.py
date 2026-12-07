@@ -16,12 +16,19 @@ from site_export import export_shop
 
 HYPERLINK_LIMIT = 65000   # Excel: max 65 530 hyperlinkov na harok
 
+HOME = "https://www.planeo.sk/"
+# zalozna adresa, ak by automaticke hladanie nic nenaslo
 DEFAULT_URL = "https://www.planeo.sk/vianoce-s-planeo"
-SHOP_NAME = "Planeo.sk – Vianoce s Planeo"
+# odkazy z hlavnej stranky, ktore sa skusia ako kandidati na kampan s kuponmi
+CAMPAIGN_HINT = re.compile(r"vianoc|akci|kupon|kupón|zlav|zľav|black|friday|vypredaj|výpredaj|sale|leto|jar|jese|zima|"
+                           r"tyzden|týždeň|dni|extra|super|mega|planeo-plus|darcek|darček", re.I)
+MAX_CANDIDATES = 25
 PER_PAGE = 24             # planeo ma 24 produktov na stranu (offset po 24)
 MAX_PAGES = 3000          # poistka
-CONCURRENCY = 8
-BATCH_PAGES = 50
+CONCURRENCY = 4           # Planeo pri vacsej zatazi vracia HTTP 429 (Blocked - Access Restricted)
+BATCH_PAGES = 25
+BATCH_PAUSE = 1.5         # s medzi davkami
+BACKOFF_429 = 60          # s cakania, ked Planeo vrati 429
 BLOCK_RESOURCES = {"image", "media", "font", "stylesheet"}
 
 # Struktura overena na ulozenom HTML (vianoce-s-planeo?offset=24):
@@ -73,6 +80,34 @@ function parseListing(html){
         total: pc ? (+(pc.getAttribute('data-gtm-page-products') || 0) || null) : null,
         lastPage: pg ? (+(pg.getAttribute('data-gtm-page-max') || 0) || null) : null,
     };
+}
+"""
+
+JS_LINKS = r"""
+() => [...document.querySelectorAll('a[href]')].map(a => ({
+    href: a.href, text: (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80)}))
+"""
+
+# vyskusa kandidatov: kolko produktov ma stranka a kolko z nich ma kupon
+JS_PROBE = "async ({urls, conc}) => {\n" + JS_PARSE + r"""
+    const out = [];
+    let i = 0;
+    async function worker(){
+        while (i < urls.length) {
+            const url = urls[i++];
+            try {
+                const r = await fetch(url, {credentials: 'include'});
+                if (r.status !== 200) { out.push({url, status: r.status}); continue; }
+                const html = await r.text();
+                const p = parseListing(html);
+                const t = (html.match(/<title>([^<]*)<\/title>/i) || [, ''])[1].trim();
+                out.push({url: r.url, status: 200, title: t, rows: p.rows.length,
+                          vouchers: p.rows.filter(x => x.code).length, total: p.total});
+            } catch (e) { out.push({url, status: 0}); }
+        }
+    }
+    await Promise.all(Array.from({length: conc}, worker));
+    return out;
 }
 """
 
@@ -264,6 +299,55 @@ def open_listing(page, base):
     return resp
 
 
+def discover_campaign(page, conc):
+    """Najde na hlavnej stranke kampan s kuponmi pri produktoch. Vrati (url, nazov) alebo (None, None)."""
+    page.goto(HOME, wait_until="domcontentloaded", timeout=45000)
+    try:   # Azure WAF JS kontrola - pockat, kym prehliadac nacita skutocnu stranku
+        page.wait_for_function("document.title && document.title !== 'Azure WAF'", timeout=60000)
+        page.wait_for_load_state("domcontentloaded")
+    except Exception:
+        print(f"  Hlavna stranka sa nenacitala (titul: {page.title()})")
+        return None, None
+
+    host = urllib.parse.urlsplit(HOME).netloc
+    cands = []
+    for l in page.evaluate(JS_LINKS):
+        u = urllib.parse.urlsplit(l["href"])
+        if u.netloc != host or not u.path.strip("/") or "." in u.path.rsplit("/", 1)[-1]:
+            continue
+        clean = urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, "", ""))
+        if CAMPAIGN_HINT.search(u.path) or CAMPAIGN_HINT.search(l["text"]):
+            if clean not in cands:
+                cands.append(clean)
+    if DEFAULT_URL not in cands:
+        cands.append(DEFAULT_URL)
+    cands = cands[:MAX_CANDIDATES]
+    print(f"  Kandidati na kampan: {len(cands)}")
+
+    probes = page.evaluate(JS_PROBE, {"urls": cands, "conc": min(conc, 3)})
+    if any(x.get("status") == 429 for x in probes):
+        print("  POZOR: Planeo vratilo 429 uz pri hladani kampane")
+
+    def est(x):   # odhad poctu produktov s kuponom v celej kampani
+        return (x.get("total") or x["rows"]) * x["vouchers"] / max(x["rows"], 1)
+
+    good = [x for x in probes if x.get("status") == 200 and x.get("rows")
+            and x["vouchers"] / x["rows"] >= 0.5]
+    for x in sorted(good, key=est, reverse=True)[:8]:
+        print(f"    {x['vouchers']:>2}/{x['rows']} s kuponom, {x.get('total')} produktov, "
+              f"odhad s kuponom ~{est(x):.0f}  {x['url']}")
+    if not good:
+        return None, None
+    best = max(good, key=est)
+    name = re.split(r"\s*[|–-]\s*Planeo", best.get("title") or "", maxsplit=1)[0].strip()
+    return strip_query(best["url"]), name or "kampaň"
+
+
+def strip_query(u):
+    p = urllib.parse.urlsplit(u)
+    return urllib.parse.urlunsplit((p.scheme, p.netloc, p.path, "", ""))
+
+
 def collect(results, base, all_found, failed):
     got = 0
     for res in results:
@@ -280,12 +364,12 @@ def collect(results, base, all_found, failed):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default=DEFAULT_URL, help="URL kampane/kategorie (bez ?offset=)")
+    ap.add_argument("--url", default=None,
+                    help="URL kampane (bez ?offset=); bez zadania sa kampan s kuponmi najde sama")
     ap.add_argument("--conc", type=int, default=CONCURRENCY)
     ap.add_argument("--max-pages", type=int, default=MAX_PAGES)
     ap.add_argument("--headful", action="store_true")
     args = ap.parse_args()
-    base = page_url(args.url, 1)
 
     t0 = time.time()
     all_found, failed = [], []
@@ -301,8 +385,21 @@ def main():
         page = context.new_page()
         page.set_default_timeout(180000)
 
+        if args.url:
+            campaign_url, campaign_name = args.url, None
+        else:
+            print("Hladam kampan s kuponmi na hlavnej stranke...")
+            campaign_url, campaign_name = discover_campaign(page, args.conc)
+            if not campaign_url:
+                print(f"  Nic sa nenaslo, skusam zaloznu adresu {DEFAULT_URL}")
+                campaign_url = DEFAULT_URL
+        base = page_url(campaign_url, 1)
+        print(f"Kampan: {campaign_name or '?'} -> {base}")
+
         # jedina skutocna navigacia - cookies pre dalsie fetch-e
         resp = open_listing(page, base)
+        if not campaign_name:
+            campaign_name = re.split(r"\s*[|–-]\s*Planeo", page.title(), maxsplit=1)[0].strip() or "kampaň"
 
         # strana 1 cez fetch - zaroven zisti pocet stran a overi, ze parser funguje
         first = scrape_batch(page, base, [1], 1)[0]
@@ -327,18 +424,25 @@ def main():
         next_page = 2
         while next_page <= last:
             batch = list(range(next_page, min(next_page + BATCH_PAGES, last + 1)))
-            got = collect(scrape_batch(page, base, batch, args.conc), base, all_found, failed)
+            results = scrape_batch(page, base, batch, args.conc)
+            got = collect(results, base, all_found, failed)
             done = batch[-1]
-            print(f"strany {batch[0]}-{done}: +{got} | spolu {len(all_found)} | {time.time() - t0:.0f}s")
+            n429 = sum(1 for r in results if r["status"] == 429)
+            print(f"strany {batch[0]}-{done}: +{got} | spolu {len(all_found)} | {time.time() - t0:.0f}s"
+                  + (f" | 429 x{n429} -> cakam {BACKOFF_429}s" if n429 else ""))
             next_page = done + 1
+            time.sleep(BACKOFF_429 if n429 else BATCH_PAUSE)
 
-        # druhy pokus pre neuspesne strany - pomalsie a s obnovenim session
+        # druhy pokus pre neuspesne strany - pomaly; ak je Planeo stale zablokovane, ulozi sa co je
         if failed:
-            print(f"Opakujem {len(failed)} neuspesnych stran...")
-            time.sleep(5)
-            open_listing(page, base)
-            retry, failed = failed, []
-            collect(scrape_batch(page, base, retry, max(2, args.conc // 3)), base, all_found, failed)
+            print(f"Opakujem {len(failed)} neuspesnych stran (po {BACKOFF_429}s)...")
+            time.sleep(BACKOFF_429)
+            try:
+                open_listing(page, base)
+                retry, failed = failed, []
+                collect(scrape_batch(page, base, retry, 1), base, all_found, failed)
+            except SystemExit:
+                print("  Planeo stale blokuje - ukladam to, co sa stiahlo.")
 
         browser.close()
 
@@ -351,7 +455,7 @@ def main():
     # najvyssia zlava %, v ramci rovnakej % od najdrahsieho
     rows.sort(key=lambda x: (-x["pct"], -(x["price"] or 0)))
     save(rows)
-    export_shop("planeo", SHOP_NAME, args.url, [{
+    export_shop("planeo", f"Planeo.sk – {campaign_name}", base, [{
         "section": r["section"], "category": r["category"], "brand": r["brand"],
         "title": r["title"], "url": r["url"], "price": r["price"], "orig": r["orig"],
         "pct": r["pct"], "savings": r["savings"], "code": r["code"],
