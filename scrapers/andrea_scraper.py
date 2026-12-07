@@ -11,6 +11,7 @@
 #
 # Pouzitie:
 #   python andrea_scraper.py
+#   python andrea_scraper.py --shop tpd         # TPD.sk (rovnaky system)
 #   python andrea_scraper.py --all-campaigns       # aj kampane bez kódu (výpis produktov s kódom v názve)
 #   python andrea_scraper.py --max-pages 2 --headful
 import argparse, math, re, time, urllib.parse
@@ -23,9 +24,13 @@ from site_export import export_shop
 
 HYPERLINK_LIMIT = 65000
 
-BASE = "https://www.andreashop.sk"
+# Andreashop a TPD bezia na rovnakom systeme (skupina TPD) - lisi sa len domena
+SHOPS = {
+    "andrea": ("https://www.andreashop.sk", "Andreashop.sk – akcie s kódom"),
+    "tpd":    ("https://www.tpd.sk",        "TPD.sk – akcie s kódom"),
+}
+BASE, SHOP_NAME = SHOPS["andrea"]
 AKCIE = BASE + "/akcie"
-SHOP_NAME = "Andreashop.sk – akcie s kódom"
 MAX_PAGES = 300           # poistka na kampan
 CONCURRENCY = 6
 BLOCK_RESOURCES = {"image", "media", "font", "stylesheet"}
@@ -224,8 +229,8 @@ def fmt(x):
     return "" if x is None else f"{x:.2f}".replace(".", ",")
 
 
-def save(rows):
-    fname = f"andrea_{datetime.now():%Y-%m-%d_%H-%M-%S}.xlsx"
+def save(rows, prefix="andrea"):
+    fname = f"{prefix}_{datetime.now():%Y-%m-%d_%H-%M-%S}.xlsx"
     columns = [
         ("Product Name",       lambda r: (r["title"], r["url"]), "link",  45),
         ("Code",               lambda r: r["code"],              "text",  14),
@@ -250,7 +255,12 @@ def main():
     ap.add_argument("--max-pages", type=int, default=MAX_PAGES, help="max stran na kampan")
     ap.add_argument("--all-campaigns", action="store_true", help="prejst vsetky kampane, nie len s 'kód' v popise")
     ap.add_argument("--headful", action="store_true")
+    ap.add_argument("--shop", choices=sorted(SHOPS), default="andrea", help="andrea = andreashop.sk, tpd = tpd.sk")
     args = ap.parse_args()
+    global BASE, AKCIE, SHOP_NAME
+    BASE, SHOP_NAME = SHOPS[args.shop]
+    AKCIE = BASE + "/akcie"
+    print(f"Obchod: {SHOP_NAME} ({BASE})")
     t0 = time.time()
 
     with sync_playwright() as p:
@@ -268,7 +278,7 @@ def main():
         # 1) zoznam kampani
         first = fetch([{"key": 1, "url": AKCIE}], "campaigns")[0]
         if first["status"] != 200 or not first["items"]:
-            with open("andrea_debug_akcie.html", "w", encoding="utf-8") as f:
+            with open(f"{args.shop}_debug_akcie.html", "w", encoding="utf-8") as f:
                 f.write(page.content())
             print(f"Zoznam akcii sa nenacital (fetch {first['status']}, navigacia "
                   f"{resp.status if resp else None}, titul: {page.title()}). HTML: andrea_debug_akcie.html")
@@ -318,8 +328,8 @@ def main():
             rows.append(r)
     rows.sort(key=lambda x: (-x["pct"], -(x["price"] or 0)))
 
-    save(rows)
-    export_shop("andrea", SHOP_NAME, AKCIE, [{
+    save(rows, args.shop)
+    export_shop(args.shop, SHOP_NAME, AKCIE, [{
         "section": r["section"], "category": r["category"], "brand": r["brand"],
         "title": r["title"], "url": r["url"], "price": r["price"], "orig": r["orig"],
         "pct": r["pct"], "savings": r["savings"], "code": r["code"],

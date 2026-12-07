@@ -18,6 +18,7 @@ SCRAPERS = {
     "planeo": ("scrapers/planeo_scraper.py",        []),
     "nay":    ("scrapers/nay_scraper.py",           []),
     "andrea": ("scrapers/andrea_scraper.py",        []),
+    "tpd":    ("scrapers/andrea_scraper.py",        ["--shop", "tpd"]),
 }
 
 
