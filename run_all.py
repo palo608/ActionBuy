@@ -15,6 +15,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SCRAPERS = {
     "alza":   ("scrapers/alza_dni_scraper_fast.py", []),
     "modivo": ("scrapers/modivo_scraper_fast.py",   []),
+    "planeo": ("scrapers/planeo_scraper.py",        []),
+    "nay":    ("scrapers/nay_scraper.py",           []),
+    "andrea": ("scrapers/andrea_scraper.py",        []),
 }
 
 

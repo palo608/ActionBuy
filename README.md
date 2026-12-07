@@ -27,6 +27,9 @@ playwright install chromium
 ```
 python run_all.py            # všetky obchody
 python run_all.py modivo     # len jeden
+python run_all.py planeo     # Planeo (kampaň Vianoce s Planeo, kupóny)
+python run_all.py nay        # NAY ZĽAVY (tlačidlo "Kúpiť s kódom", stránky sa vykresľujú v prehliadači)
+python run_all.py andrea     # Andreashop - kampane so zľavovým kódom v názve produktu
 python run_all.py --push     # a rovno publikovať na web
 python run_all.py --max-pages 2   # rýchly test
 ```
