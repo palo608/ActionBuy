@@ -14,5 +14,13 @@
   "updated": "2026-12-02T06:55:28+01:00",
   "count": 77400,
   "file": "modivo.json"
+ },
+ {
+  "id": "planeo",
+  "name": "Planeo.sk – Vianoce s Planeo",
+  "url": "https://www.planeo.sk/vianoce-s-planeo",
+  "updated": "2026-12-07T08:34:38+01:00",
+  "count": 4932,
+  "file": "planeo.json"
  }
 ]
