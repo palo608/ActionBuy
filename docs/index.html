@@ -21,6 +21,12 @@
 
 <div class="layout">
     <aside id="filters" class="filters">
+        <section class="checks isic-box">
+            <label><input id="isic" type="checkbox"> <b>Mám ISIC / ITIC</b></label>
+            <div class="muted small">Ceny, zľavy, filtre aj radenie podľa ISIC ceny + kódu.</div>
+            <label><input id="onlyIsic" type="checkbox"> Len produkty s ISIC zľavou</label>
+        </section>
+
         <section>
             <h3>Obchody</h3>
             <div id="shops" class="checks"></div>
@@ -87,7 +93,7 @@
             <div class="toolbar-right">
                 <label>Zoradiť
                     <select id="sort">
-                        <option value="pct_price">% zľavy ↓, potom cena ↓</option>
+                        <option value="pct_price">Najlepší deal: % zľavy ↓, potom cena ↓</option>
                         <option value="pct_save">% zľavy ↓, potom úspora ↓</option>
                         <option value="save">Úspora € ↓</option>
                         <option value="price_asc">Cena ↑</option>

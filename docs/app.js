@@ -13,6 +13,7 @@ const el = {
     minPct: $("#minPct"), minPctLabel: $("#minPctLabel"),
     priceMin: $("#priceMin"), priceMax: $("#priceMax"), minSave: $("#minSave"),
     onlyCode: $("#onlyCode"), belowLowest: $("#belowLowest"), changes: $("#changes"),
+    isic: $("#isic"), onlyIsic: $("#onlyIsic"),
     sort: $("#sort"), results: $("#results"), pager: $("#pager"),
     count: $("#count"), stats: $("#stats"), updated: $("#updated"),
 };
@@ -22,6 +23,7 @@ let SHOPS = [];          // manifest
 let view = "cards";
 let page = 1;
 let filtered = [];
+let isicOn = false;      // ceny pre ISIC/ITIC zakaznika (ISIC + kod spolu)
 
 // ---------- pomocne ----------
 const fold = s => (s || "").toString().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -64,11 +66,17 @@ async function load(){
                     savings: num(g(r, "savings")), code: g(r, "code"),
                     lowest: num(g(r, "lowest")), lowestPct: +g(r, "lowest_pct") || 0,
                     badges: g(r, "badges"), img: g(r, "img"), desc: g(r, "desc"),
+                    isic: g(r, "isic"),
                     firstSeen: Date.parse(g(r, "first_seen")) || 0,
                     prevPrice: num(g(r, "prev_price")),
                     changed: Date.parse(g(r, "changed")) || 0,
                 };
-                // zlacnenie = posledna zmena ceny smerom nadol
+                // bezna cena + ISIC cena (ak ju produkt ma); prepina sa cez setIsic()
+                it.base = {price: it.price, orig: it.orig, pct: it.pct, savings: it.savings};
+                const pi = num(g(r, "price_isic"));
+                it.isicV = pi == null ? null : {price: pi, orig: num(g(r, "orig_isic")),
+                    pct: +g(r, "pct_isic") || 0, savings: num(g(r, "savings_isic"))};
+                // zlacnenie = posledna zmena ceny smerom nadol (vzdy z beznej ceny)
                 it.drop = (it.prevPrice != null && it.price != null && it.prevPrice > it.price)
                     ? Math.round((it.prevPrice - it.price) * 100) / 100 : 0;
                 it._s = fold([it.title, it.brand, it.category, it.section, it.code, it.desc].join(" "));
@@ -91,9 +99,19 @@ async function load(){
     ).join("<br>");
 
     readHash();
+    setIsic(el.isic.checked);
     buildShopChecks();
     refreshFacets();
     apply();
+}
+
+// ---------- ISIC ----------
+// Zapnute: produkty s ISIC cenou maju cenu/zlavu/usporu ako ISIC zakaznik (ISIC + kod),
+// takze filtre aj radenie idu podla celkovej vyhody.
+function setIsic(on){
+    isicOn = !!on;
+    for (const it of ITEMS) Object.assign(it, isicOn && it.isicV ? it.isicV : it.base);
+    try { localStorage.setItem("isic", isicOn ? "1" : ""); } catch (e) {}
 }
 
 // ---------- fasety ----------
@@ -144,7 +162,7 @@ function apply(keepPage){
     const brand = fold(el.brand.value.trim());
     const minPct = +el.minPct.value;
     const pMin = num(el.priceMin.value), pMax = num(el.priceMax.value), minSave = num(el.minSave.value);
-    const onlyCode = el.onlyCode.checked, belowLowest = el.belowLowest.checked;
+    const onlyCode = el.onlyCode.checked, belowLowest = el.belowLowest.checked, onlyIsic = el.onlyIsic.checked;
     const ch = el.changes.value;
     const since = Date.now() - (ch.endsWith("1") ? 1 : 7) * 864e5;
 
@@ -158,6 +176,7 @@ function apply(keepPage){
         if (pMax != null && (i.price == null || i.price > pMax)) return false;
         if (minSave != null && (i.savings == null || i.savings < minSave)) return false;
         if (onlyCode && !i.code) return false;
+        if (onlyIsic && !i.isicV) return false;
         if (ch.startsWith("new") && !(i.firstSeen >= since)) return false;
         if (ch.startsWith("cheaper") && !(i.drop > 0 && i.changed >= since)) return false;
         if (belowLowest && !(i.lowest != null && i.price != null && i.price < i.lowest)) return false;
@@ -208,6 +227,12 @@ function render(){
     renderPager(pages);
 }
 
+function isicHtml(i){
+    if (!i.isicV) return "";
+    const other = isicOn ? `bez ISIC ${eur(i.base.price)}` : `s ISIC ${eur(i.isicV.price)}`;
+    return `<div class="isic"><span class="tag isic-t">${esc(i.isic || "ISIC")}</span> <span class="muted">${other}</span></div>`;
+}
+
 function codeHtml(i){
     return i.code ? `<span class="code" data-code="${esc(i.code)}" title="Kliknutím skopíruješ">${esc(i.code)}</span>` : "";
 }
@@ -238,6 +263,7 @@ function renderCard(i){
             <div class="meta">${[i.brand, i.category, i.section].filter(Boolean).map(esc).join(" · ")}</div>
             <div class="title"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(i.title)}</a></div>
             ${codeHtml(i)}
+            ${isicHtml(i)}
             <div class="prices">
                 <span class="price">${eur(i.price)}</span>
                 ${i.orig ? `<span class="orig">${eur(i.orig)}</span>` : ""}
@@ -263,7 +289,7 @@ function renderTable(rows){
             <td class="hide-m">${esc(i.shopName)}<div class="muted">${esc(i.section)}</div></td>
             <td class="hide-m">${esc(i.category)}</td>
             <td class="num pct-c">${i.pct ? "−" + i.pct + " %" : ""}</td>
-            <td class="num"><b>${eur(i.price)}</b></td>
+            <td class="num"><b>${eur(i.price)}</b>${isicHtml(i)}</td>
             <td class="num hide-m orig">${eur(i.orig)}</td>
             <td class="num save">${eur(i.savings)}</td>
             <td class="num hide-m">${eur(i.lowest)}</td>
@@ -300,6 +326,8 @@ function writeHash(){
     set("pmin", el.priceMin.value); set("pmax", el.priceMax.value); set("save", el.minSave.value);
     if (el.onlyCode.checked) set("code", "1");
     if (el.belowLowest.checked) set("low", "1");
+    if (el.isic.checked) set("isic", "1");
+    if (el.onlyIsic.checked) set("isiconly", "1");
     set("ch", el.changes.value);
     if (el.sort.value !== "pct_price") set("sort", el.sort.value);
     if (view !== "cards") set("view", view);
@@ -321,6 +349,9 @@ function readHash(){
     el.minSave.value = p.get("save") || "";
     el.onlyCode.checked = p.get("code") === "1";
     el.belowLowest.checked = p.get("low") === "1";
+    let mem = ""; try { mem = localStorage.getItem("isic") || ""; } catch (e) {}
+    el.isic.checked = p.has("isic") ? p.get("isic") === "1" : mem === "1";
+    el.onlyIsic.checked = p.get("isiconly") === "1";
     el.changes.value = p.get("ch") || "";
     el.sort.value = p.get("sort") || "pct_price";
     setView(p.get("view") || "cards", true);
@@ -338,7 +369,8 @@ const applyDebounced = debounce(() => apply(), 200);
 el.q.addEventListener("input", applyDebounced);
 [el.category, el.brand, el.priceMin, el.priceMax, el.minSave].forEach(x => x.addEventListener("input", applyDebounced));
 el.minPct.addEventListener("input", () => { el.minPctLabel.textContent = el.minPct.value + " %"; applyDebounced(); });
-[el.onlyCode, el.belowLowest, el.changes, el.sort].forEach(x => x.addEventListener("change", () => apply()));
+[el.onlyCode, el.belowLowest, el.onlyIsic, el.changes, el.sort].forEach(x => x.addEventListener("change", () => apply()));
+el.isic.addEventListener("change", () => { setIsic(el.isic.checked); apply(); });
 el.shops.addEventListener("change", () => { refreshFacets(); apply(); });
 el.sections.addEventListener("change", () => { refreshFacets(); apply(); });
 

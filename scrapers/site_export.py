@@ -33,6 +33,12 @@ FIELDS = [
     "badges",      # stitky obchodu
     "img",         # URL obrazka
     "desc",        # popis / parametre (pouziva sa na vyhladavanie)
+    # --- cena pre clenstvo (ISIC/ITIC...) - volitelne; price/orig/pct/savings su pre beznych ---
+    "isic",        # stitok, napr. "ISIC Zľava -4 %"; prazdne = produkt nema ISIC cenu
+    "price_isic",  # cena, ktoru plati ISIC zakaznik (vratane kodu)
+    "orig_isic",   # cena, od ktorej sa rata ISIC uspora (bezna cena bez ISIC aj kodu)
+    "pct_isic",    # celkova zlava ISIC + kod v %
+    "savings_isic",# celkova uspora ISIC + kod v €
     # --- doplna export_shop, scraper ich neposiela ---
     "first_seen",  # kedy sa produkt prvy raz objavil (prazdne = bol uz pri prvom behu)
     "prev_price",  # predchadzajuca cena, ak sa zmenila

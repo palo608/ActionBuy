@@ -112,3 +112,9 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     .grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
     .tbl .hide-m{display:none}
 }
+
+/* ISIC */
+.isic-box { border: 1px solid #4ebcbd; border-radius: 8px; padding: 8px 10px; background: rgba(78,188,189,.08); }
+.small { font-size: 12px; margin: 2px 0 6px; }
+.isic { margin: 4px 0; font-size: 12px; }
+.tag.isic-t { background: #4ebcbd; color: #fff; }

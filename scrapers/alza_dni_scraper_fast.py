@@ -282,6 +282,28 @@ def alza_savings(r):
     return round(b - p, 2) if p is not None and b is not None else None
 
 
+def web_prices(r):
+    """Ceny pre web: bezny zakaznik + ISIC zakaznik (ak ma produkt ISIC cenu).
+    Z ISIC behu: 'price' = cena s kodom pre ISIC ucet (z karty), 'orig_price' = ISIC cena,
+    'compare_price' = preskrtnuta = bezna cena bez ISIC.
+    Bezny zakaznik: kod z beznej ceny (overene na MacBooku: 1699 × 0,9 = 1529,10)."""
+    pct = r.get("discount_pct", 0)
+    out = {"price": money(r.get("price")), "orig": alza_before(r), "pct": pct,
+           "savings": alza_savings(r)}
+    regular = money(r.get("compare_price"))
+    if not r.get("isic") or regular is None or out["price"] is None:
+        return out
+    isic_pay = out["price"]
+    normal_pay = round(regular * (1 - pct / 100), 2) if 0 < pct < 100 else regular
+    out.update({
+        "price": normal_pay, "orig": regular, "pct": pct, "savings": round(regular - normal_pay, 2),
+        "isic": r["isic"], "price_isic": isic_pay, "orig_isic": regular,
+        "pct_isic": int(round((regular - isic_pay) / regular * 100)) if regular else 0,
+        "savings_isic": round(regular - isic_pay, 2),
+    })
+    return out
+
+
 def isic_badge(r):
     """'ISIC Zľava -4 % (bez ISIC 1 019 €)' - len ak karta ma ISIC cenu."""
     if not r.get("isic"):
@@ -504,10 +526,10 @@ def main():
     export_shop("alza", "Alza.sk – Alza dni", "https://www.alza.sk/alza-dni/e39.htm", [{
         "section": "alza-dni", "category": r["category"],
         "title": r["product_title"], "url": r["product_url"],
-        "price": money(r["price"]), "orig": alza_before(r), "pct": r["discount_pct"],
-        "savings": alza_savings(r), "code": r["code"], "desc": r["description"],
+        **web_prices(r),
+        "code": r["code"], "desc": r["description"],
         "img": r.get("img", ""),
-        "badges": ", ".join(x for x in (isic_badge(r), r.get("label"), r.get("avail")) if x),
+        "badges": ", ".join(x for x in (r.get("label"), r.get("avail")) if x),
     } for r in rows])
 
     print(f"Hotovo za {time.time() - t0:.0f}s")
