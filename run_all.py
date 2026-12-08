@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 
 # novy obchod = novy riadok: kluc -> (skript, extra argumenty)
 SCRAPERS = {
-    "alza":   ("scrapers/alza_dni_scraper_fast.py", []),
+    "alza":   ("scrapers/alza_dni_scraper_fast.py", ["--isic"]),
     "modivo": ("scrapers/modivo_scraper_fast.py",   []),
     "planeo": ("scrapers/planeo_scraper.py",        []),
     "nay":    ("scrapers/nay_scraper.py",           []),

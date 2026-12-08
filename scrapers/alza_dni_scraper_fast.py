@@ -1,7 +1,7 @@
 # alza_dni_scraper_fast.py
 # Rychla verzia: stranky sa tahaju paralelne cez fetch() vnutri prehliadaca
 # a parsuju sa priamo v DOM-e, takze sa nerenderuje ani neprenasa cely HTML.
-import argparse, math, re, time, urllib.parse
+import argparse, glob, math, os, re, subprocess, time, urllib.parse
 from datetime import datetime
 from playwright.sync_api import sync_playwright
 from openpyxl import Workbook
@@ -14,10 +14,13 @@ HYPERLINK_LIMIT = 65000   # Excel: max 65 530 hyperlinkov na harok
 BASE = "https://www.alza.sk/alza-dni/"
 START_URL = BASE + "e39.htm"
 PAGE_URL = BASE + "e39-p{}.htm"
-MAX_PAGES = 1100          # poistka proti nekonecnemu prechadzaniu
+MAX_PAGES = 3000          # poistka proti nekonecnemu prechadzaniu (24 produktov/strana)
 CONCURRENCY = 10          # kolko strán sa tahá naraz
 BATCH_PAGES = 100         # kolko strán na jedno kolo (kvoli priebeznemu vypisu)
 BLOCK_RESOURCES = {"image", "media", "font", "stylesheet"}
+# profil prehliadaca s prihlasenim na Alza (ISIC/ITIC ceny) - NIKDY necommitovat
+PROFILE_DIR = os.environ.get("ALZA_PROFILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "alza_profil"))
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
 
 # Stiahne stranku a rovno z nej vytiahne len potrebne polia.
 # Vracia pole {page, status, rows|error} pre kazdu URL.
@@ -100,7 +103,20 @@ async ({urls, conc}) => {
                 label = textOf(box.querySelector('.box-recommendation__label'));
             }
 
-            out.push({code, href, title, price, desc, img, orig, avail, label});
+            // ISIC/ITIC (overene na vypise Alza dni, prihlaseny ISIC ucet): price box 'ads-pb--isic',
+            // hlavicka "ISIC Zľava -4 %" (bez % ak je zlava pod 1 %), hlavna cena = ISIC cena.
+            let isic = '', compare = '';
+            if (box) {
+                const ib = box.querySelector('.ads-pb--isic, [class*="isic" i]');
+                if (ib) {
+                    const h = ib.querySelector('[data-slot="pb-title"], .ads-pb__header');
+                    isic = (textOf(h) || 'ISIC').replace(/\s+/g, ' ');
+                }
+                // len preskrtnuta cena (nie "Ušetríte X €"); pri ISIC karte = cena bez ISIC
+                compare = textOf(box.querySelector('.js-compare-price, .ads-pb__original-price--strike'));
+            }
+
+            out.push({code, href, title, price, desc, img, orig, avail, label, isic, compare});
         }
         return out;
     }
@@ -171,6 +187,8 @@ def to_row(page_no, item):
         "orig_price": item.get("orig", ""),
         "avail": item.get("avail", ""),
         "label": item.get("label", ""),
+        "isic": item.get("isic", ""),
+        "compare_price": item.get("compare", ""),
     }
 
 
@@ -264,6 +282,14 @@ def alza_savings(r):
     return round(b - p, 2) if p is not None and b is not None else None
 
 
+def isic_badge(r):
+    """'ISIC Zľava -4 % (bez ISIC 1 019 €)' - len ak karta ma ISIC cenu."""
+    if not r.get("isic"):
+        return ""
+    c = money(r.get("compare_price"))
+    return r["isic"] + (f" (bez ISIC {c:.2f} €)".replace(".", ",") if c else "")
+
+
 def save(rows):
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     fname = f"alza_dni_playwright_{timestamp}.xlsx"
@@ -275,6 +301,7 @@ def save(rows):
         ("Price before code",  lambda r: alza_before(r),                                   "money", 15),
         ("Savings €",          lambda r: alza_savings(r),                                  "money", 12),
         ("Category",     lambda r: r.get("category", ""),                                  "text", 25),
+        ("ISIC",         lambda r: r.get("isic", ""),                                      "text", 16),
         ("Availability", lambda r: r.get("avail", ""),                                     "text", 18),
         ("Description",  lambda r: r.get("description", ""),                               "text", 60),
         ("Product Link", lambda r: (r.get("product_url", ""), r.get("product_url", "")),   "link", 50),
@@ -314,23 +341,96 @@ def diagnose_and_exit(page, resp):
     raise SystemExit(2)
 
 
+CHROME_PATHS = [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+]
+
+
+def find_chrome():
+    for c in CHROME_PATHS + glob.glob("/usr/bin/google-chrome*"):
+        if os.path.isfile(c):
+            return c
+    raise SystemExit("Nenasiel sa chrome.exe - uprav CHROME_PATHS")
+
+
+def login_profile():
+    """Jednorazovo: spusti BEZNY Chrome (bez automatizacie - Google prihlasenie
+    v automatizovanom prehliadaci blokuje) s vlastnym profilom alza_profil.
+    Prihlasis sa, zatvoris Chrome; scraper potom pouzije ten isty profil."""
+    os.makedirs(PROFILE_DIR, exist_ok=True)
+    chrome = find_chrome()
+    print("Spustam", chrome)
+    print("Prihlas sa na Alza (ucet s ISIC/ITIC), potom CELE okno Chrome zatvor.")
+    # chrome.exe na Windows casto hned skonci (okno bezi dalej) - preto cakame na Enter
+    subprocess.Popen([chrome, f"--user-data-dir={os.path.abspath(PROFILE_DIR)}",
+                      "--no-first-run", "--no-default-browser-check", "https://www.alza.sk/"])
+    input("Az budes prihlaseny a Chrome s Alzou ZATVORENY, stlac tu Enter... ")
+    print("Profil ulozeny v", os.path.abspath(PROFILE_DIR),
+          "- over: py alza_dni_scraper_fast.py --isic --max-pages 3")
+
+
+# z dataLayeru: {"user_login_state":"logged_in","user_isic_active":true,...}
+JS_USER = r"""() => {
+    const h = document.documentElement.innerHTML;
+    const g = k => { const m = h.match(new RegExp('"' + k + '":("?[\\w-]+"?)')); return m ? m[1] : null; };
+    return {login: g('user_login_state'), isic: g('user_isic_active')};
+}"""
+
+
+def check_isic(page):
+    """Overi prihlasenie + ulozi prvu stranku vypisu na kontrolu ISIC selektorov."""
+    u = page.evaluate(JS_USER)
+    print("Alza ucet:", u)
+    if '"logged_in"' not in str(u.get("login")):
+        raise SystemExit("Profil nie je prihlaseny - spusti znova --login")
+    if u.get("isic") != "true":
+        print("  POZOR: ucet nema aktivny ISIC (user_isic_active != true)")
+    with open("alza_isic_vypis.html", "w", encoding="utf-8") as f:
+        f.write(page.content())
+    n = page.evaluate("() => document.querySelectorAll('.ads-pb--isic, [class*=\"isic\" i]').length")
+    print(f"  ISIC prvkov na 1. strane vypisu: {n} (ulozene alza_isic_vypis.html)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--conc", type=int, default=CONCURRENCY, help="pocet subeznych requestov")
     ap.add_argument("--max-pages", type=int, default=MAX_PAGES)
     ap.add_argument("--headful", action="store_true")
+    ap.add_argument("--login", action="store_true",
+                    help="otvori bezny Chrome s profilom alza_profil, prihlasis sa a Chrome zatvoris")
+    ap.add_argument("--isic", action="store_true",
+                    help="scrapuje s prihlasenym profilom (ceny ako vidi ISIC/ITIC ucet)")
     args = ap.parse_args()
+
+    if args.login:
+        login_profile()
+        return
 
     t0 = time.time()
     all_found, failed = [], []
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=not args.headful)
-        context = browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-            locale="sk-SK",
-            ignore_https_errors=True,
-        )
+        if args.isic:
+            if not os.path.isdir(PROFILE_DIR):
+                raise SystemExit(f"Profil {PROFILE_DIR} neexistuje - najprv: py alza_dni_scraper_fast.py --login")
+            # ten isty Chrome ako pri --login (Chromium z Playwrightu by profil necital spravne)
+            try:
+                # headless Chrome dostava od Cloudflare challenge (overene 8.12.2026),
+                # okno funguje - ide teda s oknom, ale mimo obrazovky (--headful = viditelne)
+                context = p.chromium.launch_persistent_context(
+                    PROFILE_DIR, channel="chrome", headless=False,
+                    args=[] if args.headful else ["--window-position=-32000,-32000"],
+                    locale="sk-SK", ignore_https_errors=True)
+                context.new_page().close()
+            except Exception as e:
+                raise SystemExit(f"Chrome s profilom {PROFILE_DIR} sa nedal spustit - nie je este "
+                                 f"otvorene okno z --login? Zatvor ho a skus znova.\n  ({str(e)[:200]})")
+            browser = context
+        else:
+            browser = p.chromium.launch(headless=not args.headful)
+            context = browser.new_context(user_agent=UA, locale="sk-SK", ignore_https_errors=True)
         # obrazky/styly/fonty netreba - setri cas aj prenos
         context.route("**/*", lambda route: route.abort()
                       if route.request.resource_type in BLOCK_RESOURCES else route.continue_())
@@ -346,9 +446,16 @@ def main():
         except Exception:
             diagnose_and_exit(page, resp)
 
-        last = total_pages(page) or args.max_pages
-        last = min(last, args.max_pages)
+        if args.isic:
+            check_isic(page)
+
+        found_pages = total_pages(page)
+        last = min(found_pages or args.max_pages, args.max_pages)
         print(f"Pocet stran na spracovanie: {last} (concurrency {args.conc})")
+        if found_pages is None:
+            print("  POZOR: pocet poloziek sa nenasiel, ide sa po poistku --max-pages")
+        elif found_pages >= MAX_PAGES:
+            print(f"  POZOR: dosiahnuta poistka MAX_PAGES={MAX_PAGES}, zvysok sa nestiahne")
 
         next_page = 1
         while next_page <= last:
@@ -400,7 +507,7 @@ def main():
         "price": money(r["price"]), "orig": alza_before(r), "pct": r["discount_pct"],
         "savings": alza_savings(r), "code": r["code"], "desc": r["description"],
         "img": r.get("img", ""),
-        "badges": ", ".join(x for x in (r.get("label"), r.get("avail")) if x),
+        "badges": ", ".join(x for x in (isic_badge(r), r.get("label"), r.get("avail")) if x),
     } for r in rows])
 
     print(f"Hotovo za {time.time() - t0:.0f}s")
