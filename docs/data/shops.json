@@ -3,40 +3,40 @@
   "id": "alza",
   "name": "Alza.sk – Alza dni",
   "url": "https://www.alza.sk/alza-dni/e39.htm",
-  "updated": "2026-12-08T13:08:16+01:00",
-  "count": 39768,
+  "updated": "2026-12-09T08:24:30+01:00",
+  "count": 39564,
   "file": "alza.json"
  },
  {
   "id": "modivo",
   "name": "Modivo.sk",
   "url": "https://modivo.sk",
-  "updated": "2026-12-08T07:38:45+01:00",
-  "count": 87046,
+  "updated": "2026-12-09T08:30:50+01:00",
+  "count": 88635,
   "file": "modivo.json"
  },
  {
   "id": "nay",
   "name": "NAY.sk – NAY ZĽAVY",
   "url": "https://www.nay.sk/nay-zlavy",
-  "updated": "2026-12-08T07:48:58+01:00",
-  "count": 8180,
+  "updated": "2026-12-09T08:41:21+01:00",
+  "count": 8198,
   "file": "nay.json"
  },
  {
   "id": "planeo",
   "name": "Planeo.sk – Vianoce",
   "url": "https://www.planeo.sk/vianoce",
-  "updated": "2026-12-08T07:40:14+01:00",
-  "count": 4953,
+  "updated": "2026-12-09T08:32:20+01:00",
+  "count": 5131,
   "file": "planeo.json"
  },
  {
   "id": "tpd",
   "name": "TPD.sk – akcie s kódom",
   "url": "https://www.tpd.sk/akcie",
-  "updated": "2026-12-08T07:49:22+01:00",
-  "count": 346,
+  "updated": "2026-12-09T08:41:46+01:00",
+  "count": 347,
   "file": "tpd.json"
  }
 ]
