@@ -14,6 +14,7 @@ const el = {
     priceMin: $("#priceMin"), priceMax: $("#priceMax"), minSave: $("#minSave"),
     onlyCode: $("#onlyCode"), belowLowest: $("#belowLowest"), changes: $("#changes"),
     isic: $("#isic"), onlyIsic: $("#onlyIsic"),
+    exclIn: $("#exclIn"), exclAdd: $("#exclAdd"), exclList: $("#exclList"),
     sort: $("#sort"), results: $("#results"), pager: $("#pager"),
     count: $("#count"), stats: $("#stats"), updated: $("#updated"),
 };
@@ -23,7 +24,8 @@ let SHOPS = [];          // manifest
 let view = "cards";
 let page = 1;
 let filtered = [];
-let isicOn = false;      // ceny pre ISIC/ITIC zakaznika (ISIC + kod spolu)
+let isicOn = false;
+let excluded = [];       // skryte kategorie (povodny text, porovnava sa cez fold)      // ceny pre ISIC/ITIC zakaznika (ISIC + kod spolu)
 
 // ---------- pomocne ----------
 const fold = s => (s || "").toString().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -114,6 +116,19 @@ function setIsic(on){
     try { localStorage.setItem("isic", isicOn ? "1" : ""); } catch (e) {}
 }
 
+// ---------- skryte kategorie ----------
+function saveExcl(){ try { localStorage.setItem("excl", JSON.stringify(excluded)); } catch (e) {} }
+function renderExcl(){
+    el.exclList.innerHTML = excluded.map((c, k) =>
+        `<span class="chip">${esc(c)}<button type="button" data-k="${k}" title="Zobraziť znova">×</button></span>`).join("");
+}
+function addExcl(){
+    const v = el.exclIn.value.trim();
+    el.exclIn.value = "";
+    if (!v || excluded.some(c => fold(c) === fold(v))) return;
+    excluded.push(v); saveExcl(); renderExcl(); apply();
+}
+
 // ---------- fasety ----------
 function checked(container){
     return [...container.querySelectorAll("input:checked")].map(i => i.value);
@@ -164,6 +179,7 @@ function apply(keepPage){
     const pMin = num(el.priceMin.value), pMax = num(el.priceMax.value), minSave = num(el.minSave.value);
     const onlyCode = el.onlyCode.checked, belowLowest = el.belowLowest.checked, onlyIsic = el.onlyIsic.checked;
     const ch = el.changes.value;
+    const excl = new Set(excluded.map(fold));
     const since = Date.now() - (ch.endsWith("1") ? 1 : 7) * 864e5;
 
     el.minPctLabel.textContent = minPct + " %";
@@ -181,6 +197,7 @@ function apply(keepPage){
         if (ch.startsWith("cheaper") && !(i.drop > 0 && i.changed >= since)) return false;
         if (belowLowest && !(i.lowest != null && i.price != null && i.price < i.lowest)) return false;
         if (cat && fold(i.category) !== cat) return false;
+        if (excl.size && excl.has(fold(i.category))) return false;
         if (brand && fold(i.brand) !== brand) return false;
         for (const w of q) if (!i._s.includes(w)) return false;
         return true;
@@ -328,6 +345,7 @@ function writeHash(){
     if (el.belowLowest.checked) set("low", "1");
     if (el.isic.checked) set("isic", "1");
     if (el.onlyIsic.checked) set("isiconly", "1");
+    set("excl", excluded);
     set("ch", el.changes.value);
     if (el.sort.value !== "pct_price") set("sort", el.sort.value);
     if (view !== "cards") set("view", view);
@@ -352,6 +370,9 @@ function readHash(){
     let mem = ""; try { mem = localStorage.getItem("isic") || ""; } catch (e) {}
     el.isic.checked = p.has("isic") ? p.get("isic") === "1" : mem === "1";
     el.onlyIsic.checked = p.get("isiconly") === "1";
+    if (p.has("excl")) excluded = arr("excl");
+    else { try { excluded = JSON.parse(localStorage.getItem("excl") || "[]"); } catch (e) { excluded = []; } }
+    renderExcl();
     el.changes.value = p.get("ch") || "";
     el.sort.value = p.get("sort") || "pct_price";
     setView(p.get("view") || "cards", true);
@@ -370,6 +391,13 @@ el.q.addEventListener("input", applyDebounced);
 [el.category, el.brand, el.priceMin, el.priceMax, el.minSave].forEach(x => x.addEventListener("input", applyDebounced));
 el.minPct.addEventListener("input", () => { el.minPctLabel.textContent = el.minPct.value + " %"; applyDebounced(); });
 [el.onlyCode, el.belowLowest, el.onlyIsic, el.changes, el.sort].forEach(x => x.addEventListener("change", () => apply()));
+el.exclAdd.addEventListener("click", addExcl);
+el.exclIn.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); addExcl(); } });
+el.exclList.addEventListener("click", e => {
+    const b = e.target.closest("button[data-k]");
+    if (!b) return;
+    excluded.splice(+b.dataset.k, 1); saveExcl(); renderExcl(); apply();
+});
 el.isic.addEventListener("change", () => { setIsic(el.isic.checked); apply(); });
 el.shops.addEventListener("change", () => { refreshFacets(); apply(); });
 el.sections.addEventListener("change", () => { refreshFacets(); apply(); });

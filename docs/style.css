@@ -118,3 +118,9 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .small { font-size: 12px; margin: 2px 0 6px; }
 .isic { margin: 4px 0; font-size: 12px; }
 .tag.isic-t { background: #4ebcbd; color: #fff; }
+
+/* skryte kategorie */
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 4px 2px 8px;
+        border-radius: 12px; background: rgba(220,38,38,.1); color: #b91c1c; text-decoration: line-through; }
+.chip button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
