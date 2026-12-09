@@ -122,12 +122,16 @@ function renderExcl(){
     el.exclList.innerHTML = excluded.map((c, k) =>
         `<span class="chip">${esc(c)}<button type="button" data-k="${k}" title="Zobraziť znova">×</button></span>`).join("");
 }
-function addExcl(){
-    const v = el.exclIn.value.trim();
-    el.exclIn.value = "";
+function addExcl(val){
+    const v = (typeof val === "string" ? val : el.exclIn.value).trim();
+    if (typeof val !== "string") el.exclIn.value = "";
     if (!v || excluded.some(c => fold(c) === fold(v))) return;
-    excluded.push(v); saveExcl(); renderExcl(); apply();
+    excluded.push(v); saveExcl(); renderExcl(); apply(true);
+    toast(`Kategória „${v}“ skrytá`);
 }
+// tlacidlo pri produkte
+const hideBtn = i => i.category
+    ? `<button type="button" class="hide-cat" data-cat="${esc(i.category)}" title="Skryť kategóriu „${esc(i.category)}“">⊘ skryť</button>` : "";
 
 // ---------- fasety ----------
 function checked(container){
@@ -277,7 +281,7 @@ function renderCard(i){
             <span class="shop">${esc(i.shopName)}</span>
         </a>
         <div class="body">
-            <div class="meta">${[i.brand, i.category, i.section].filter(Boolean).map(esc).join(" · ")}</div>
+            <div class="meta">${[i.brand, i.category, i.section].filter(Boolean).map(esc).join(" · ")} ${hideBtn(i)}</div>
             <div class="title"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(i.title)}</a></div>
             ${codeHtml(i)}
             ${isicHtml(i)}
@@ -304,7 +308,7 @@ function renderTable(rows){
             <td><a href="${esc(url)}" target="_blank" rel="noopener">${esc(i.title)}</a>
                 ${i.brand ? `<div class="muted">${esc(i.brand)}</div>` : ""}${changeHtml(i)}</td>
             <td class="hide-m">${esc(i.shopName)}<div class="muted">${esc(i.section)}</div></td>
-            <td class="hide-m">${esc(i.category)}</td>
+            <td class="hide-m">${esc(i.category)} ${hideBtn(i)}</td>
             <td class="num pct-c">${i.pct ? "−" + i.pct + " %" : ""}</td>
             <td class="num"><b>${eur(i.price)}</b>${isicHtml(i)}</td>
             <td class="num hide-m orig">${eur(i.orig)}</td>
@@ -391,7 +395,7 @@ el.q.addEventListener("input", applyDebounced);
 [el.category, el.brand, el.priceMin, el.priceMax, el.minSave].forEach(x => x.addEventListener("input", applyDebounced));
 el.minPct.addEventListener("input", () => { el.minPctLabel.textContent = el.minPct.value + " %"; applyDebounced(); });
 [el.onlyCode, el.belowLowest, el.onlyIsic, el.changes, el.sort].forEach(x => x.addEventListener("change", () => apply()));
-el.exclAdd.addEventListener("click", addExcl);
+el.exclAdd.addEventListener("click", () => addExcl());
 el.exclIn.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); addExcl(); } });
 el.exclList.addEventListener("click", e => {
     const b = e.target.closest("button[data-k]");
@@ -412,6 +416,8 @@ el.pager.addEventListener("click", e => {
 });
 
 el.results.addEventListener("click", e => {
+    const h = e.target.closest(".hide-cat");
+    if (h) { addExcl(h.dataset.cat); return; }
     const c = e.target.closest(".code");
     if (!c) return;
     navigator.clipboard?.writeText(c.dataset.code).then(() => toast(`Kód ${c.dataset.code} skopírovaný`));
