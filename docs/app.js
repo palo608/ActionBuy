@@ -281,7 +281,7 @@ function renderCard(i){
             <span class="shop">${esc(i.shopName)}</span>
         </a>
         <div class="body">
-            <div class="meta">${[i.brand, i.category, i.section].filter(Boolean).map(esc).join(" · ")} ${hideBtn(i)}</div>
+            <div class="meta">${[i.brand, i.category, i.section].filter(Boolean).map(esc).join(" · ")}</div>
             <div class="title"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(i.title)}</a></div>
             ${codeHtml(i)}
             ${isicHtml(i)}
@@ -293,6 +293,7 @@ function renderCard(i){
             ${changeHtml(i)}
             ${lowest}
         </div>
+        ${hideBtn(i)}
     </article>`;
 }
 
@@ -300,7 +301,7 @@ function renderTable(rows){
     return `<table class="tbl"><thead><tr>
         <th class="hide-m"></th><th>Produkt</th><th class="hide-m">Obchod</th><th class="hide-m">Kategória</th>
         <th class="num">Zľava</th><th class="num">Cena</th><th class="num hide-m">Pôvodne</th>
-        <th class="num">Úspora</th><th class="num hide-m">Najnižšia 30 d</th><th class="hide-m">Kód</th>
+        <th class="num">Úspora</th><th class="num hide-m">Najnižšia 30 d</th><th class="hide-m">Kód</th><th></th>
     </tr></thead><tbody>${rows.map(i => {
         const url = safeUrl(i.url), img = safeUrl(i.img);
         return `<tr>
@@ -308,13 +309,14 @@ function renderTable(rows){
             <td><a href="${esc(url)}" target="_blank" rel="noopener">${esc(i.title)}</a>
                 ${i.brand ? `<div class="muted">${esc(i.brand)}</div>` : ""}${changeHtml(i)}</td>
             <td class="hide-m">${esc(i.shopName)}<div class="muted">${esc(i.section)}</div></td>
-            <td class="hide-m">${esc(i.category)} ${hideBtn(i)}</td>
+            <td class="hide-m">${esc(i.category)}</td>
             <td class="num pct-c">${i.pct ? "−" + i.pct + " %" : ""}</td>
             <td class="num"><b>${eur(i.price)}</b>${isicHtml(i)}</td>
             <td class="num hide-m orig">${eur(i.orig)}</td>
             <td class="num save">${eur(i.savings)}</td>
             <td class="num hide-m">${eur(i.lowest)}</td>
             <td class="hide-m">${codeHtml(i)}</td>
+            <td class="hide-col">${hideBtn(i)}</td>
         </tr>`;
     }).join("")}</tbody></table>`;
 }

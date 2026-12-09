@@ -127,3 +127,8 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .hide-cat { border: 1px solid currentColor; background: none; color: #b91c1c; opacity: .55; cursor: pointer;
             font-size: 11px; border-radius: 10px; padding: 0 6px; margin-left: 4px; white-space: nowrap; }
 .hide-cat:hover { opacity: 1; background: rgba(220,38,38,.1); }
+/* "skryt" vzdy vpravo dole na karte */
+.card { position: relative; }
+.card .body { padding-bottom: 30px; }
+.card > .hide-cat { position: absolute; right: 8px; bottom: 8px; margin: 0; }
+.tbl .hide-col { text-align: right; white-space: nowrap; }
