@@ -11,15 +11,15 @@
   "id": "modivo",
   "name": "Modivo.sk",
   "url": "https://modivo.sk",
-  "updated": "2026-12-14T07:11:38+01:00",
-  "count": 88197,
+  "updated": "2026-12-14T07:35:48+01:00",
+  "count": 88250,
   "file": "modivo.json"
  },
  {
   "id": "nay",
   "name": "NAY.sk – NAY ZĽAVY",
   "url": "https://www.nay.sk/nay-zlavy",
-  "updated": "2026-12-14T07:25:59+01:00",
+  "updated": "2026-12-14T07:47:56+01:00",
   "count": 8426,
   "file": "nay.json"
  },
@@ -35,7 +35,7 @@
   "id": "tpd",
   "name": "TPD.sk – akcie s kódom",
   "url": "https://www.tpd.sk/akcie",
-  "updated": "2026-12-14T07:26:45+01:00",
+  "updated": "2026-12-14T07:48:19+01:00",
   "count": 349,
   "file": "tpd.json"
  }
