@@ -11,32 +11,32 @@
   "id": "modivo",
   "name": "Modivo.sk",
   "url": "https://modivo.sk",
-  "updated": "2026-12-11T15:15:03+01:00",
-  "count": 90437,
+  "updated": "2026-12-14T07:11:38+01:00",
+  "count": 88197,
   "file": "modivo.json"
  },
  {
   "id": "nay",
   "name": "NAY.sk – NAY ZĽAVY",
   "url": "https://www.nay.sk/nay-zlavy",
-  "updated": "2026-12-11T16:06:28+01:00",
-  "count": 4879,
+  "updated": "2026-12-14T07:25:59+01:00",
+  "count": 8426,
   "file": "nay.json"
  },
  {
   "id": "planeo",
   "name": "Planeo.sk – Vianoce",
   "url": "https://www.planeo.sk/vianoce",
-  "updated": "2026-12-11T15:16:49+01:00",
-  "count": 5065,
+  "updated": "2026-12-14T07:13:26+01:00",
+  "count": 5151,
   "file": "planeo.json"
  },
  {
   "id": "tpd",
   "name": "TPD.sk – akcie s kódom",
   "url": "https://www.tpd.sk/akcie",
-  "updated": "2026-12-11T16:06:51+01:00",
-  "count": 348,
+  "updated": "2026-12-14T07:26:45+01:00",
+  "count": 349,
   "file": "tpd.json"
  }
 ]
